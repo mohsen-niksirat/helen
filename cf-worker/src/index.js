@@ -387,6 +387,25 @@ function extractManusImageUrl(task) {
   return bestOutputFileImg || bestOutputFile || bestImage;
 }
 
+function summarizeManusOutput(task) {
+  const tags = [];
+  const collect = (arr, label) => {
+    if (!Array.isArray(arr)) return;
+    for (const item of arr.slice(0, 6)) {
+      if (!item || typeof item !== 'object') continue;
+      const role = item.role ? `${item.role}:` : '';
+      const types = Array.isArray(item.content)
+        ? item.content.map((c) => c?.type || 'part').slice(0, 4).join('+')
+        : item.type || Object.keys(item).slice(0, 3).join(',');
+      tags.push(`${label}[${role}${types}]`);
+    }
+  };
+  collect(task?.output, 'out');
+  collect(task?.messages, 'msg');
+  collect(task?.files, 'file');
+  return tags.length ? tags.join(' ').slice(0, 140) : `keys:${Object.keys(task || {}).slice(0, 6).join(',')}`;
+}
+
 async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
   const base = provider.baseUrl.trim().replace(/\/$/, '');
   const noRetry = { retries: { limit: 0, delay: '1 second' } };
@@ -404,7 +423,8 @@ async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
       (sofaB64s.length > 0
         ? ' First attached image (room.jpg) is the room; the following image(s) are the sofa reference. '
         : ' Attached image (room.jpg) is the room. ') +
-      'Return the rendered photorealistic image as an output file.';
+      'Return the rendered photorealistic image as an output file.' +
+      '\nIMPORTANT: You MUST generate and attach the final edited room image as an output image file (e.g. result.png). Do not reply with text only.';
 
     const res = await fetch(`${base}/tasks`, {
       method: 'POST',
@@ -448,7 +468,9 @@ async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
       }
       if (status === 'completed') {
         const imageUrl = extractManusImageUrl(task);
-        if (!imageUrl) throw new Error('Manus completed without an output image');
+        if (!imageUrl) {
+          throw new Error(`Manus completed without an output image (outputTypes: ${summarizeManusOutput(task)})`);
+        }
         console.log('[manus] selected output URL:', imageUrl);
         const imgRes = await fetch(imageUrl, { signal: AbortSignal.timeout(30_000) });
         if (!imgRes.ok) {
