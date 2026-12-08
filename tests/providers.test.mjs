@@ -76,3 +76,37 @@ test('providers: test ping with a fake fetch', async () => {
   const missingFetch = await testProvider(cfg, null);
   assert.equal(missingFetch.ok, false);
 });
+
+test('providers: Gemini -> keep_base -> keep_model -> key works even without global URL', async () => {
+  const origURL = globalThis.URL;
+  globalThis.URL = undefined;
+  try {
+    const preset = PRESETS.gemini;
+    const draft = {
+      id: 'gemini-1',
+      preset: 'gemini',
+      name: preset.name,
+      kind: preset.kind,
+      baseUrl: preset.baseUrl,
+      model: preset.model,
+      apiKey: '',
+    };
+    // Simulate JSON round-trip through settings table
+    const stored = JSON.parse(JSON.stringify(draft));
+    // keep_base -> keep_model -> user sends API key
+    stored.apiKey = 'AIzaSyTestKey1234';
+    assert.equal(validateBaseUrl(stored.baseUrl), null);
+    assert.equal(validateProvider(stored), null);
+    assert.equal(validateBaseUrl('AIzaSyTestKey1234') !== null, true);
+
+    const okFetch = async (url, opts) => {
+      assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/models');
+      assert.equal(opts.headers['x-goog-api-key'], 'AIzaSyTestKey1234');
+      return { status: 200 };
+    };
+    const res = await testProvider(stored, okFetch);
+    assert.deepEqual(res, { ok: true, msg: 'اتصال برقرار شد ✅' });
+  } finally {
+    globalThis.URL = origURL;
+  }
+});

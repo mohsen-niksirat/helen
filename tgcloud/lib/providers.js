@@ -40,19 +40,25 @@ export function maskKey(key) {
   return '****' + key.slice(-4);
 }
 
+const HTTP_URL_RE = /^https?:\/\/[^\s/$.?#][^\s]*$/i;
+
 // Returns a Persian error string, or null when valid.
 export function validateBaseUrl(baseUrl) {
   const raw = String(baseUrl || '').trim();
-  if (!raw) return 'Base URL معتبر نیست (باید با http:// یا https:// شروع شود).';
-  try {
-    const u = new URL(raw);
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
-      return 'Base URL معتبر نیست (باید با http:// یا https:// شروع شود).';
-    }
-    return null;
-  } catch {
+  if (!HTTP_URL_RE.test(raw)) {
     return 'Base URL معتبر نیست (باید با http:// یا https:// شروع شود).';
   }
+  if (typeof URL === 'function') {
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+        return 'Base URL معتبر نیست (باید با http:// یا https:// شروع شود).';
+      }
+    } catch {
+      return 'Base URL معتبر نیست (باید با http:// یا https:// شروع شود).';
+    }
+  }
+  return null;
 }
 
 // Returns a Persian error string, or null when valid.
