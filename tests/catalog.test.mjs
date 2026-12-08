@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   uniqueModels, findByMessageId, findByText,
   mainPriceMillion, installmentMillion, priceBlock,
+  mergeSofaFileIds, planForwardedChannelPost,
 } from '../tgcloud/lib/catalog.js';
 import { BY_MESSAGE_ID } from '../tgcloud/lib/seed_data.js';
 
@@ -54,4 +55,60 @@ test('catalog: prices and installment', () => {
   assert.equal(mainPriceMillion(nadia), 309);
   assert.match(priceBlock(zhino, 100000), /معادل دلاری/);
   assert.doesNotMatch(priceBlock(zhino, 0), /معادل دلاری/);
+});
+
+test('catalog: forwarding a 7-item album (6 photos + 1 video) sends only 1 confirmation', () => {
+  const model = findByMessageId(1610);
+  assert.equal(model.key, 'bedoon-taj');
+
+  let session = {};
+  const confirmations = [];
+  const unknownReplies = [];
+
+  // 6 photos + 1 video (with hasPhoto=false, model=null) sharing the same media_group_id
+  const items = [
+    { mediaGroupId: 'mg-1610', hasPhoto: true, fileId: 'f1', model },
+    { mediaGroupId: 'mg-1610', hasPhoto: true, fileId: 'f2', model },
+    { mediaGroupId: 'mg-1610', hasPhoto: false, fileId: null, model: null }, // album video
+    { mediaGroupId: 'mg-1610', hasPhoto: true, fileId: 'f3', model },
+    { mediaGroupId: 'mg-1610', hasPhoto: true, fileId: 'f4', model },
+    { mediaGroupId: 'mg-1610', hasPhoto: true, fileId: 'f5', model },
+    { mediaGroupId: 'mg-1610', hasPhoto: true, fileId: 'f6', model },
+  ];
+
+  for (const item of items) {
+    const plan = planForwardedChannelPost(session, item);
+    if (plan.action === 'confirm') {
+      session = plan.session;
+      confirmations.push(item.fileId);
+    } else if (plan.action === 'append') {
+      session = plan.session;
+    } else if (plan.action === 'unknown') {
+      session = plan.session;
+      unknownReplies.push(item);
+    }
+  }
+
+  assert.equal(confirmations.length, 1);
+  assert.equal(unknownReplies.length, 0);
+  assert.equal(session.modelKey, 'bedoon-taj');
+  assert.equal(session.lastMediaGroupId, 'mg-1610');
+  assert.deepEqual(session.sofaFileIds, ['f1', 'f2', 'f3']); // capped at 3
+
+  // Forwarding a different album with a new media_group_id confirms the new model cleanly
+  const zhino = findByMessageId(1600);
+  const nextPlan = planForwardedChannelPost(session, {
+    mediaGroupId: 'mg-1600',
+    hasPhoto: true,
+    fileId: 'z1',
+    model: zhino,
+  });
+  assert.equal(nextPlan.action, 'confirm');
+  assert.equal(nextPlan.session.modelKey, 'zhino');
+  assert.deepEqual(nextPlan.session.sofaFileIds, ['z1']);
+  assert.equal(nextPlan.session.lastMediaGroupId, 'mg-1600');
+});
+
+test('catalog: mergeSofaFileIds deduplicates and caps at 3', () => {
+  assert.deepEqual(mergeSofaFileIds(['a', 'b'], ['b', 'c', 'd']), ['a', 'b', 'c']);
 });

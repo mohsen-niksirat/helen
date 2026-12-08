@@ -105,3 +105,41 @@ export function priceBlock(model, rateTomanPerUsd = 0) {
   }
   return lines.filter(Boolean).join('\n');
 }
+
+export function mergeSofaFileIds(existing, incoming, max = 3) {
+  const merged = [...(existing || [])];
+  for (const fid of incoming || []) {
+    if (fid && !merged.includes(fid) && merged.length < max) merged.push(fid);
+  }
+  return merged;
+}
+
+// Pure decision helper for a forwarded post/album item from the shop channel.
+// Returns { action: 'confirm' | 'append' | 'unknown' | 'ignore', session }.
+export function planForwardedChannelPost(session, { mediaGroupId, hasPhoto, fileId, model }) {
+  const prev = session || {};
+  const mgid = mediaGroupId ? String(mediaGroupId) : null;
+
+  if (mgid && prev.lastMediaGroupId === mgid) {
+    if (!hasPhoto || !fileId) return { action: 'ignore', session: prev };
+    const merged = mergeSofaFileIds(prev.sofaFileIds, [fileId]);
+    if (merged.length === (prev.sofaFileIds || []).length) {
+      return { action: 'ignore', session: prev };
+    }
+    return { action: 'append', session: { ...prev, sofaFileIds: merged } };
+  }
+
+  if (!hasPhoto) return { action: 'ignore', session: prev };
+
+  if (!model) {
+    const nextSession = mgid ? { ...prev, lastMediaGroupId: mgid } : prev;
+    return { action: 'unknown', session: nextSession };
+  }
+
+  const baseIds = prev.modelKey === model.key ? prev.sofaFileIds : [];
+  const merged = mergeSofaFileIds(baseIds, fileId ? [fileId] : []);
+  return {
+    action: 'confirm',
+    session: { modelKey: model.key, sofaFileIds: merged, roomFileId: null, lastMediaGroupId: mgid },
+  };
+}

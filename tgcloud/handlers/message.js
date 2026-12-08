@@ -16,7 +16,13 @@ import {
   getUserActiveJob,
   ADMIN_ID,
 } from '../lib/db.js';
-import { uniqueModels, findByMessageId, findByText } from '../lib/catalog.js';
+import {
+  uniqueModels,
+  findByMessageId,
+  findByText,
+  mergeSofaFileIds,
+  planForwardedChannelPost,
+} from '../lib/catalog.js';
 import { validateBaseUrl, validateProvider, maskKey } from '../lib/providers.js';
 import { CHANNEL_USERNAME } from '../lib/constants.js';
 import { TEXTS } from '../lib/texts.js';
@@ -236,6 +242,7 @@ export default async function (message) {
   }
 
   // ---- forwarded channel post (photo or album item)
+  const mediaGroupId = message.media_group_id ? String(message.media_group_id) : null;
   const fwdMid =
     message.forward_from_message_id ||
     (message.forward_origin && message.forward_origin.type === 'channel'
@@ -245,18 +252,33 @@ export default async function (message) {
     (message.forward_from_chat && message.forward_from_chat.username) ||
     (message.forward_origin && message.forward_origin.chat && message.forward_origin.chat.username) ||
     '';
-  if (message.photo && fwdMid && fwdChannel.toLowerCase() === CHANNEL_USERNAME) {
-    const model = findByMessageId(fwdMid);
-    if (!model) {
+  if (fwdMid && fwdChannel.toLowerCase() === CHANNEL_USERNAME) {
+    const session = await getSession(from.id);
+    const hasPhoto = !!(message.photo && message.photo.length);
+    const fileId = hasPhoto ? message.photo[message.photo.length - 1].file_id : null;
+    const model = hasPhoto ? findByMessageId(fwdMid) : null;
+    const plan = planForwardedChannelPost(session, { mediaGroupId, hasPhoto, fileId, model });
+
+    if (plan.action === 'ignore') return;
+    if (plan.action === 'append') {
+      await setSession(from.id, plan.session);
+      return;
+    }
+    if (plan.action === 'unknown') {
+      if (mediaGroupId) await setSession(from.id, plan.session);
       await api.sendMessage({ chat_id: chat.id, text: TEXTS.forwardUnknown });
       return;
     }
-    const fileId = message.photo[message.photo.length - 1].file_id;
-    await confirmModel(chat.id, from.id, model, [fileId]);
+    await confirmModel(chat.id, from.id, model, plan.session.sofaFileIds, mediaGroupId);
     return;
   }
-  if (message.photo && fwdMid) {
+  if (fwdMid) {
     // Forwarded from somewhere else — not the shop channel.
+    if (mediaGroupId) {
+      const session = await getSession(from.id);
+      if (session.lastMediaGroupId === mediaGroupId) return;
+      await setSession(from.id, { ...session, lastMediaGroupId: mediaGroupId });
+    }
     await api.sendMessage({ chat_id: chat.id, text: TEXTS.forwardUnknown });
     return;
   }
@@ -302,6 +324,11 @@ export default async function (message) {
 
   // ---- plain photo without a model
   if (message.photo) {
+    if (mediaGroupId) {
+      const session = await getSession(from.id);
+      if (session.lastMediaGroupId === mediaGroupId) return;
+      await setSession(from.id, { ...session, lastMediaGroupId: mediaGroupId });
+    }
     await api.sendMessage({ chat_id: chat.id, text: TEXTS.needModelFirst });
     return;
   }
@@ -325,13 +352,16 @@ export default async function (message) {
   });
 }
 
-async function confirmModel(chatId, tgId, model, sofaFileIds) {
+async function confirmModel(chatId, tgId, model, sofaFileIds, mediaGroupId = null) {
   const prev = await getSession(tgId);
-  const merged = [...(prev.sofaFileIds || [])];
-  for (const fid of sofaFileIds) {
-    if (fid && !merged.includes(fid) && merged.length < 3) merged.push(fid);
-  }
-  await setSession(tgId, { modelKey: model.key, sofaFileIds: merged, roomFileId: null });
+  const baseIds = prev.modelKey === model.key ? prev.sofaFileIds : [];
+  const merged = mergeSofaFileIds(baseIds, sofaFileIds);
+  await setSession(tgId, {
+    modelKey: model.key,
+    sofaFileIds: merged,
+    roomFileId: null,
+    lastMediaGroupId: mediaGroupId,
+  });
   await setUserState(tgId, 'awaiting_room');
   const rate = await getExchangeRate();
   await api.sendMessage({
