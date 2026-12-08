@@ -163,6 +163,30 @@ function extractManusImageUrl(task) {
   let bestOutputFileImg = '';
   let bestOutputFile = '';
   let bestImage = '';
+  let bestTextFileUrl = '';
+
+  const considerUrl = (node, rawUrl, fromText = false) => {
+    if (typeof rawUrl !== 'string') return;
+    const url = rawUrl.replace(/[),.]+$/, '').trim();
+    if (!/^https?:\/\//i.test(url)) return;
+    const urlBase = url.split(/[?#]/)[0].split('/').pop() || '';
+    const names = [node?.fileName, node?.filename, node?.name, urlBase];
+    if (names.some((n) => typeof n === 'string' && inputRe.test(n.trim()))) return;
+
+    const mime = String(node?.mimeType || node?.mime_type || '').toLowerCase();
+    const isImg =
+      mime.startsWith('image/') ||
+      node?.type === 'image' ||
+      imgRe.test(url) ||
+      names.some((n) => typeof n === 'string' && imgRe.test(n));
+    const isOut = node?.type === 'output_file';
+    if (isOut && isImg && !bestOutputFileImg) bestOutputFileImg = url;
+    else if (isOut && !bestOutputFile) bestOutputFile = url;
+    else if (isImg && !bestImage) bestImage = url;
+    else if (fromText && !bestTextFileUrl && /(?:manus|amazonaws|s3|cdn|storage|files)/i.test(url)) {
+      bestTextFileUrl = url;
+    }
+  };
 
   const visit = (node) => {
     if (!node || typeof node !== 'object') return;
@@ -171,24 +195,21 @@ function extractManusImageUrl(task) {
       return;
     }
 
-    const url = node.fileUrl || node.file_url || node.url;
-    if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
-      const urlBase = url.split(/[?#]/)[0].split('/').pop() || '';
-      const names = [node.fileName, node.filename, node.name, urlBase];
-      const isInput = names.some((n) => typeof n === 'string' && inputRe.test(n.trim()));
-      if (!isInput) {
-        const mime = String(node.mimeType || node.mime_type || '').toLowerCase();
-        const isImg =
-          mime.startsWith('image/') ||
-          node.type === 'image' ||
-          imgRe.test(url) ||
-          names.some((n) => typeof n === 'string' && imgRe.test(n));
-        const isOut = node.type === 'output_file';
-        if (isOut && isImg && !bestOutputFileImg) bestOutputFileImg = url;
-        else if (isOut && !bestOutputFile) bestOutputFile = url;
-        else if (isImg && !bestImage) bestImage = url;
-      }
+    const directUrl =
+      node.fileUrl ||
+      node.file_url ||
+      node.downloadUrl ||
+      node.download_url ||
+      node.url ||
+      node.link ||
+      node.href;
+    considerUrl(node, directUrl, false);
+
+    if (typeof node.text === 'string') {
+      const matches = node.text.match(/https?:\/\/[^\s)>\]"']+/gi) || [];
+      for (const m of matches) considerUrl(node, m, true);
     }
+
     for (const k of ['content', 'attachments', 'files']) {
       if (node[k]) visit(node[k]);
     }
@@ -197,7 +218,7 @@ function extractManusImageUrl(task) {
   visit(outputMsgs);
   if (!bestOutputFileImg) visit(assistantMsgs);
   if (!bestOutputFileImg && !bestOutputFile && !bestImage) visit(extraFiles);
-  return bestOutputFileImg || bestOutputFile || bestImage;
+  return bestOutputFileImg || bestOutputFile || bestImage || bestTextFileUrl;
 }
 
 async function renderWithManus(provider, sofaImages, roomImage, modelName) {

@@ -357,6 +357,21 @@ function extractManusImageUrl(task) {
   let bestOutputFileImg = '';
   let bestOutputFile = '';
   let bestImage = '';
+  let bestTextFileUrl = '';
+
+  const considerUrl = (node, rawUrl, fromText = false) => {
+    if (typeof rawUrl !== 'string') return;
+    const url = rawUrl.replace(/[),.]+$/, '').trim();
+    if (!/^https?:\/\//i.test(url) || isInputAttachment(node, url)) return;
+    const isImg = isImageCandidate(node, url);
+    const isOut = node?.type === 'output_file';
+    if (isOut && isImg && !bestOutputFileImg) bestOutputFileImg = url;
+    else if (isOut && !bestOutputFile) bestOutputFile = url;
+    else if (isImg && !bestImage) bestImage = url;
+    else if (fromText && !bestTextFileUrl && /(?:manus|amazonaws|s3|cdn|storage|files)/i.test(url)) {
+      bestTextFileUrl = url;
+    }
+  };
 
   const visit = (node) => {
     if (!node || typeof node !== 'object') return;
@@ -365,14 +380,21 @@ function extractManusImageUrl(task) {
       return;
     }
 
-    const url = node.fileUrl || node.file_url || node.url;
-    if (typeof url === 'string' && /^https?:\/\//i.test(url) && !isInputAttachment(node, url)) {
-      const isImg = isImageCandidate(node, url);
-      const isOut = node.type === 'output_file';
-      if (isOut && isImg && !bestOutputFileImg) bestOutputFileImg = url;
-      else if (isOut && !bestOutputFile) bestOutputFile = url;
-      else if (isImg && !bestImage) bestImage = url;
+    const directUrl =
+      node.fileUrl ||
+      node.file_url ||
+      node.downloadUrl ||
+      node.download_url ||
+      node.url ||
+      node.link ||
+      node.href;
+    considerUrl(node, directUrl, false);
+
+    if (typeof node.text === 'string') {
+      const matches = node.text.match(/https?:\/\/[^\s)>\]"']+/gi) || [];
+      for (const m of matches) considerUrl(node, m, true);
     }
+
     for (const key of ['content', 'attachments', 'files']) {
       if (node[key]) visit(node[key]);
     }
@@ -381,26 +403,35 @@ function extractManusImageUrl(task) {
   visit(outputMsgs);
   if (!bestOutputFileImg) visit(assistantMsgs);
   if (!bestOutputFileImg && !bestOutputFile && !bestImage) visit(extraFiles);
-  return bestOutputFileImg || bestOutputFile || bestImage;
+  return bestOutputFileImg || bestOutputFile || bestImage || bestTextFileUrl;
 }
 
 function summarizeManusOutput(task) {
   const tags = [];
+  const describePart = (c) => {
+    if (!c || typeof c !== 'object') return 'part';
+    if (c.type === 'output_file') {
+      const name = c.fileName || c.filename || c.name || '';
+      const keys = Object.keys(c).slice(0, 6).join(',');
+      return `output_file(${name ? `${name};` : ''}${keys})`;
+    }
+    return c.type || 'part';
+  };
   const collect = (arr, label) => {
     if (!Array.isArray(arr)) return;
     for (const item of arr.slice(0, 6)) {
       if (!item || typeof item !== 'object') continue;
       const role = item.role ? `${item.role}:` : '';
       const types = Array.isArray(item.content)
-        ? item.content.map((c) => c?.type || 'part').slice(0, 4).join('+')
-        : item.type || Object.keys(item).slice(0, 3).join(',');
+        ? item.content.map(describePart).slice(0, 4).join('+')
+        : describePart(item);
       tags.push(`${label}[${role}${types}]`);
     }
   };
   collect(task?.output, 'out');
   collect(task?.messages, 'msg');
   collect(task?.files, 'file');
-  return tags.length ? tags.join(' ').slice(0, 140) : `keys:${Object.keys(task || {}).slice(0, 6).join(',')}`;
+  return tags.length ? tags.join(' ').slice(0, 180) : `keys:${Object.keys(task || {}).slice(0, 6).join(',')}`;
 }
 
 async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
