@@ -1,0 +1,107 @@
+// Pure catalog logic (no 'sdk' import — testable with plain node).
+// Data comes from lib/seed_data.js (generated from the channel export:
+// 10 albums, message IDs 1541-1615, 65 ids) and is mirrored into the
+// `models` table by seedDatabaseIfNeeded() in lib/db.js.
+import { SEED_MODELS, BY_MESSAGE_ID } from './seed_data.js';
+
+const AR_TO_FA = { 'ي': 'ی', 'ك': 'ک', 'ة': 'ه', 'ؤ': 'و', 'إ': 'ا', 'أ': 'ا', 'آ': 'ا' };
+
+export const PRICE_LABELS = {
+  set: 'ست مبلمان',
+  set_8: 'ست ۸ نفره',
+  set_7: 'ست ۷ نفره',
+  set_8_rattan: 'ست ۸ نفره حصیری',
+  combo: 'ترکیب',
+  combo_with_loveseat: 'ترکیب با لاوست',
+  coffee_table_2_side: 'جلومبلی و دو عسلی',
+  coffee_table_rattan: 'جلومبلی حصیر',
+  coffee_table_french: 'جلومبلی فرانسوی',
+  dining_4: 'غذاخوری ۴ نفره',
+  dining_6: 'غذاخوری ۶ نفره',
+  dining_8: 'غذاخوری ۸ نفره',
+  console: 'کنسول',
+  tv_table: 'میز تلویزیون',
+};
+
+const MAIN_PRICE_KEYS = ['set', 'set_8', 'set_7', 'set_8_rattan', 'combo'];
+
+export function normalizeText(text) {
+  return String(text || '')
+    .trim()
+    .replace(/[يكئةؤإأآ]/g, (ch) => AR_TO_FA[ch] || ch)
+    .toLowerCase()
+    .replace(/[\s\-_]+/g, '');
+}
+
+export function faNumber(n) {
+  return Number(n).toLocaleString('en-US').replace(/,/g, '٬');
+}
+
+// De-duplicate albums: mehragin and carlo were posted twice.
+export function uniqueModels(seedModels = SEED_MODELS) {
+  const map = new Map();
+  for (const m of seedModels) {
+    if (map.has(m.key)) {
+      const prev = map.get(m.key);
+      prev.messageIds = [...new Set([...prev.messageIds, ...m.messageIds])].sort((a, b) => a - b);
+      continue;
+    }
+    map.set(m.key, { ...m, messageIds: [...m.messageIds] });
+  }
+  return [...map.values()].sort((a, b) => a.firstId - b.firstId);
+}
+
+export function findByMessageId(messageId, byMessageId = BY_MESSAGE_ID, models = null) {
+  const key = byMessageId[String(messageId)];
+  if (!key) return null;
+  const list = models || uniqueModels();
+  return list.find((m) => m.key === key) || null;
+}
+
+export function findByText(text, models = null) {
+  const needle = normalizeText(text);
+  if (!needle) return null;
+  const list = models || uniqueModels();
+  for (const m of list) {
+    if (needle === normalizeText(m.key) || needle === normalizeText(m.nameFa)) return m;
+  }
+  for (const m of list) {
+    if (needle.length >= 2 && normalizeText(m.nameFa).includes(needle)) return m;
+  }
+  return null;
+}
+
+export function mainPriceMillion(model) {
+  if (!model || !model.prices) return null;
+  for (const k of MAIN_PRICE_KEYS) if (model.prices[k] != null) return model.prices[k];
+  const vals = Object.values(model.prices);
+  return vals.length ? vals[0] : null;
+}
+
+export function installmentMillion(model, months = 12) {
+  const p = mainPriceMillion(model);
+  return p == null ? null : p / months;
+}
+
+export function priceLines(model) {
+  if (!model || !model.prices) return '';
+  return Object.entries(model.prices)
+    .map(([k, v]) => `• ${PRICE_LABELS[k] || k}: ${faNumber(v)} میلیون تومان`)
+    .join('\n');
+}
+
+// Full price block for the result caption. When an exchange rate is set,
+// the USD equivalent is shown too (rate = Toman per 1 USD).
+export function priceBlock(model, rateTomanPerUsd = 0) {
+  const lines = [priceLines(model)];
+  const main = mainPriceMillion(model);
+  if (main != null) {
+    const inst = installmentMillion(model);
+    lines.push(`• قسط ماهانه (۱۲ ماهه): حدود ${faNumber(Math.round(inst))} میلیون تومان`);
+    if (rateTomanPerUsd > 0) {
+      const usd = (main * 1_000_000) / rateTomanPerUsd;
+      lines.push(`• معادل دلاری: حدود $${Math.round(usd).toLocaleString('en-US')} (نرخ ${faNumber(Math.round(rateTomanPerUsd))} تومان)`);
+    }
+  }
+  return lines.filter(Boolean).join('\n');
+}

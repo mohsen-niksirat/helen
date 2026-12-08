@@ -1,0 +1,21 @@
+{
+  "description": "Moble Helen Telegram Serverless bot — AI sofa-in-your-room (tgcloud + GitHub Actions render worker)",
+  "devDependencies": {
+    "@tgcloud/cli": "^0.2.0",
+    "tgcloud-cron": "^0.2.0"
+  },
+  "name": "moble-helen-bot",
+  "private": true,
+  "scripts": {
+    "deploy": "tgcloud push",
+    "migrate": "tgcloud migrate",
+    "seed": "node scripts/generate-seed.mjs",
+    "status": "tgcloud status",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "type": "module",
+  "version": "0.1.0",
+  "dependencies": {
+    "tgcloud-api": "^0.1.0"
+  }
+}

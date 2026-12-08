@@ -1,0 +1,52 @@
+name: Render worker
+
+# Telegram Serverless (tgcloud) has no cron, no queues and no background
+# timers: an isolate only wakes on a Telegram update. The clock lives here.
+# Every 2 minutes this workflow asks the deployed bot (via tgcloud-cron's
+# management-API runner) for pending render jobs, renders them on the
+# GitHub runner (10-min timeout), delivers the photos, and marks the
+# jobs done/failed back in the bot's database through the management API
+# (worker/tgcloudRun.mjs — `tgcron run` cannot pass dynamic args, so the
+# worker calls POST /run with the job id directly).
+#
+# Times are UTC. Tehran is UTC+03:30 year-round (Iran has no DST).
+#
+# Required repository secrets:
+#   TGCLOUD_TOKEN — CLI access token (@BotFather > bot > Serverless > CLI Access)
+#   BOT_TOKEN     — the shop bot token (@BotFather), used ONLY here for
+#                   getFile / sendPhoto. It never appears in tgcloud code.
+
+on:
+  schedule:
+    # Every 2 minutes — expected render latency is ~1-3 min per job.
+    - cron: '*/2 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: moble-helen-render
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: List pending jobs (runs on tgcloud, returns JSON)
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: npx tgcron run listPending > pending.json
+
+      - name: Render and deliver
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: node worker/render.mjs pending.json

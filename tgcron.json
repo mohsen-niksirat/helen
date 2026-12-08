@@ -1,0 +1,9 @@
+{
+  "$schema": "./node_modules/tgcloud-cron/schema.json",
+  "jobs": {
+    "listPending": {
+      "module": "lib/cron/listPending",
+      "schedule": "*/2 * * * *"
+    }
+  }
+}

@@ -1,0 +1,265 @@
+import { db } from 'sdk';
+import { eq, and, desc, sql } from 'sdk/db';
+import { users, models, settings, renderJobs, requestLogs } from '../schema.js';
+import { SEED_MODELS } from './seed_data.js';
+import { ADMIN_ID } from './constants.js';
+import { uniqueModels } from './catalog.js';
+
+export { ADMIN_ID };
+
+// ---------------------------------------------------------------- users
+
+export async function getOrCreateUser(tgUser) {
+  let user = await db.select().from(users).where(eq(users.tgId, tgUser.id)).get();
+  if (user) {
+    if (tgUser.id === ADMIN_ID && !user.isAdmin) {
+      await db.update(users).set({ isAdmin: true }).where(eq(users.tgId, tgUser.id)).run();
+      user.isAdmin = true;
+    }
+    return { user, isNew: false };
+  }
+  const isAdmin = tgUser.id === ADMIN_ID;
+  const [created] = await db
+    .insert(users)
+    .values({
+      tgId: tgUser.id,
+      name: tgUser.first_name || '',
+      username: tgUser.username || '',
+      state: 'idle',
+      isAdmin,
+    })
+    .returning()
+    .run();
+  return { user: created, isNew: true };
+}
+
+export async function setUserState(tgId, state) {
+  await db.update(users).set({ state }).where(eq(users.tgId, tgId)).run();
+}
+
+export async function getUser(tgId) {
+  return db.select().from(users).where(eq(users.tgId, tgId)).get();
+}
+
+// ---------------------------------------------------------------- settings
+
+export async function getSetting(key) {
+  const row = await db.select().from(settings).where(eq(settings.key, key)).get();
+  return row ? row.value : null;
+}
+
+export async function setSetting(key, value) {
+  if (value === null || value === undefined) {
+    await db.delete(settings).where(eq(settings.key, key)).run();
+    return;
+  }
+  const existing = await db.select().from(settings).where(eq(settings.key, key)).get();
+  if (existing) {
+    await db.update(settings).set({ value: String(value) }).where(eq(settings.key, key)).run();
+  } else {
+    await db.insert(settings).values({ key, value: String(value) }).run();
+  }
+}
+
+export function parseState(raw, fallback = null) {
+  if (raw == null) return fallback;
+  if (typeof raw === 'object') return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+export async function getJsonSetting(key, fallback = null) {
+  const raw = await getSetting(key);
+  return parseState(raw, fallback);
+}
+
+export async function setJsonSetting(key, value) {
+  await setSetting(key, value == null ? null : JSON.stringify(value));
+}
+
+// Per-user session: { modelKey, sofaFileIds[], roomFileId }
+export async function getSession(tgId) {
+  return (await getJsonSetting(`session:${tgId}`, {})) || {};
+}
+
+export async function setSession(tgId, session) {
+  await setJsonSetting(`session:${tgId}`, session);
+}
+
+export async function clearSession(tgId) {
+  await setSetting(`session:${tgId}`, null);
+}
+
+// Admin's in-progress provider form.
+export async function getProviderDraft(tgId) {
+  return (await getJsonSetting(`provider_draft:${tgId}`, null)) || null;
+}
+
+export async function setProviderDraft(tgId, draft) {
+  await setJsonSetting(`provider_draft:${tgId}`, draft);
+}
+
+export async function clearProviderDraft(tgId) {
+  await setSetting(`provider_draft:${tgId}`, null);
+}
+
+// ---------------------------------------------------------------- providers
+// Stored as settings rows: provider:<id> -> JSON, active_provider -> id.
+// The API key lives in the same JSON; it is never logged or echoed
+// (display uses maskKey from lib/providers.js).
+
+export async function listProviders() {
+  const rows = await db.select().from(settings).all();
+  return rows
+    .filter((r) => r.key.startsWith('provider:'))
+    .map((r) => {
+      try {
+        return JSON.parse(r.value);
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean)
+    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+}
+
+export async function getProvider(id) {
+  return (await getJsonSetting(`provider:${id}`, null)) || null;
+}
+
+export async function saveProvider(cfg) {
+  await setJsonSetting(`provider:${cfg.id}`, cfg);
+}
+
+export async function removeProvider(id) {
+  await setSetting(`provider:${id}`, null);
+  const active = await getSetting('active_provider');
+  if (active === id) await setSetting('active_provider', null);
+}
+
+export async function getActiveProvider() {
+  const id = await getSetting('active_provider');
+  if (!id) return null;
+  return getProvider(id);
+}
+
+export async function setActiveProvider(id) {
+  const cfg = await getProvider(id);
+  if (!cfg) return false;
+  await setSetting('active_provider', id);
+  return true;
+}
+
+// ---------------------------------------------------------------- exchange rate
+
+export async function getExchangeRate() {
+  const raw = await getSetting('exchange_rate');
+  const n = raw ? parseFloat(String(raw).replace(/[٬,]/g, '')) : 0;
+  return Number.isFinite(n) ? n : 0;
+}
+
+export async function setExchangeRate(rate) {
+  await setSetting('exchange_rate', String(rate));
+}
+
+// ---------------------------------------------------------------- models seed
+
+let isDbSeeded = false;
+
+export async function seedDatabaseIfNeeded(forceRefresh = false) {
+  if (isDbSeeded && !forceRefresh) return { seeded: false };
+  const uniq = uniqueModels(SEED_MODELS);
+  const existing = new Set(
+    (await db.select({ key: models.key }).from(models).all()).map((r) => r.key),
+  );
+  const fresh = uniq.filter((m) => !existing.has(m.key)).map((m) => ({
+    key: m.key,
+    nameFa: m.nameFa,
+    messageIds: JSON.stringify(m.messageIds),
+    prices: JSON.stringify(m.prices),
+    caption: m.caption || '',
+    link: m.link || '',
+    firstId: m.firstId || 0,
+  }));
+  for (let i = 0; i < fresh.length; i += 50) {
+    await db.insert(models).values(fresh.slice(i, i + 50)).run();
+  }
+  isDbSeeded = true;
+  return { seeded: fresh.length > 0, added: fresh.length, total: existing.size + fresh.length };
+}
+
+// ---------------------------------------------------------------- render jobs
+
+export async function createRenderJob(data) {
+  const [row] = await db
+    .insert(renderJobs)
+    .values({
+      userTgId: data.userTgId,
+      chatId: data.chatId,
+      modelKey: data.modelKey,
+      modelName: data.modelName || '',
+      sofaFileIds: JSON.stringify(data.sofaFileIds || []),
+      roomFileId: data.roomFileId,
+      statusMessageId: data.statusMessageId || null,
+      status: 'pending',
+      attempts: 0,
+      error: null,
+    })
+    .returning()
+    .run();
+  return row;
+}
+
+export async function getUserActiveJob(tgId) {
+  const rows = await db
+    .select()
+    .from(renderJobs)
+    .where(and(eq(renderJobs.userTgId, tgId), sql`status IN ('pending','processing')`))
+    .all();
+  return rows[0] || null;
+}
+
+export async function getJobById(id) {
+  const row = await db.select().from(renderJobs).where(eq(renderJobs.id, id)).get();
+  if (!row) return null;
+  return { ...row, sofaFileIds: safeJson(row.sofaFileIds, []) };
+}
+
+export async function listJobsByStatus(status, limit = 20) {
+  const rows = await db
+    .select()
+    .from(renderJobs)
+    .where(eq(renderJobs.status, status))
+    .orderBy(desc(renderJobs.createdAt))
+    .limit(limit)
+    .all();
+  return rows.map((r) => ({ ...r, sofaFileIds: safeJson(r.sofaFileIds, []) }));
+}
+
+export async function updateJob(id, patch) {
+  const clean = { ...patch, updatedAt: Math.floor(Date.now() / 1000) };
+  if (clean.sofaFileIds && Array.isArray(clean.sofaFileIds)) {
+    clean.sofaFileIds = JSON.stringify(clean.sofaFileIds);
+  }
+  await db.update(renderJobs).set(clean).where(eq(renderJobs.id, id)).run();
+}
+
+export async function logRequest(jobId, userTgId, modelKey, ok) {
+  await db.insert(requestLogs).values({ jobId, userTgId, modelKey, ok: !!ok }).run();
+}
+
+export async function listRecentLogs(limit = 10) {
+  return db
+    .select()
+    .from(requestLogs)
+    .orderBy(desc(requestLogs.createdAt))
+    .limit(limit)
+    .all();
+}
+
+function safeJson(raw, fallback) {
+  return parseState(raw || null, fallback) ?? fallback;
+}

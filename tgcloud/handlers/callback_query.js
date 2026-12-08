@@ -1,0 +1,318 @@
+import { api, fetch } from 'sdk';
+import {
+  getOrCreateUser,
+  setUserState,
+  getSession,
+  setSession,
+  getProviderDraft,
+  setProviderDraft,
+  clearProviderDraft,
+  listProviders,
+  getActiveProvider,
+  setActiveProvider,
+  saveProvider,
+  getExchangeRate,
+  createRenderJob,
+  getUserActiveJob,
+  getJobById,
+  listRecentLogs,
+  ADMIN_ID,
+} from '../lib/db.js';
+import { uniqueModels } from '../lib/catalog.js';
+import { PRESETS, validateProvider, testProvider, providerSummary } from '../lib/providers.js';
+import { TEXTS } from '../lib/texts.js';
+import { formatWelcome, formatModelCard, formatContact } from '../lib/formatters.js';
+import {
+  mainMenuKeyboard,
+  modelsListKeyboard,
+  adminKeyboard,
+  contactKeyboard,
+  backToAdminKeyboard,
+} from '../lib/keyboards.js';
+
+export default async function (query) {
+  if (!query || !query.data) return;
+  const data = query.data;
+  const from = query.from;
+  const message = query.message;
+  if (!message || !message.chat) return;
+  const chatId = message.chat.id;
+  const messageId = message.message_id;
+
+  try {
+    await api.answerCallbackQuery({ callback_query_id: query.id });
+  } catch {}
+
+  const { user } = await getOrCreateUser(from);
+  const isAdmin = user.isAdmin || from.id === ADMIN_ID;
+
+  if (data === 'noop') return;
+
+  const edit = async (text, replyMarkup, parseMode = 'HTML') => {
+    try {
+      await api.editMessageText({
+        chat_id: chatId, message_id: messageId, text,
+        parse_mode: parseMode, reply_markup: replyMarkup,
+        disable_web_page_preview: true,
+      });
+    } catch {
+      await api.sendMessage({ chat_id: chatId, text, parse_mode: parseMode, reply_markup: replyMarkup });
+    }
+  };
+
+  if (data === 'm:menu') {
+    await setUserState(from.id, 'idle');
+    await edit(formatWelcome(from.first_name), mainMenuKeyboard(isAdmin));
+    return;
+  }
+  if (data === 'm:models') {
+    await edit('مدل‌های مبل هلن — یکی رو انتخاب کن 👇', modelsListKeyboard(uniqueModels()));
+    return;
+  }
+  if (data === 'm:help') {
+    await edit(TEXTS.help, mainMenuKeyboard(isAdmin));
+    return;
+  }
+  if (data === 'm:admin') {
+    if (!isAdmin) {
+      await edit(TEXTS.adminDenied, mainMenuKeyboard(false));
+      return;
+    }
+    await edit(await adminPanelText(), adminKeyboard(await getActiveProvider()));
+    return;
+  }
+
+  // ---- model selection
+  if (data.startsWith('model:')) {
+    const model = uniqueModels().find((m) => m.key === data.split(':')[1]);
+    if (!model) return;
+    const prev = await getSession(from.id);
+    await setSession(from.id, { modelKey: model.key, sofaFileIds: prev.sofaFileIds || [], roomFileId: null });
+    await setUserState(from.id, 'awaiting_room');
+    const rate = await getExchangeRate();
+    await edit(formatModelCard(model, rate), modelsListKeyboard(uniqueModels()));
+    await api.sendMessage({ chat_id: chatId, text: TEXTS.askRoom(model.nameFa), parse_mode: 'HTML' });
+    return;
+  }
+
+  // ---- render again (from a finished job)
+  if (data.startsWith('again:')) {
+    const jobId = Number(data.split(':')[1]);
+    const old = await getJobById(jobId);
+    if (!old || old.userTgId !== from.id) return;
+    const busy = await getUserActiveJob(from.id);
+    if (busy) {
+      await api.sendMessage({ chat_id: chatId, text: TEXTS.renderBusy });
+      return;
+    }
+    const provider = await getActiveProvider();
+    if (!provider) {
+      await api.sendMessage({ chat_id: chatId, text: TEXTS.noProvider });
+      return;
+    }
+    const statusMsg = await api.sendMessage({ chat_id: chatId, text: TEXTS.renderQueued });
+    await createRenderJob({
+      userTgId: from.id,
+      chatId,
+      modelKey: old.modelKey,
+      modelName: old.modelName,
+      sofaFileIds: old.sofaFileIds || [],
+      roomFileId: old.roomFileId,
+      statusMessageId: statusMsg && statusMsg.message_id ? statusMsg.message_id : null,
+    });
+    return;
+  }
+
+  if (data.startsWith('contact:')) {
+    const model = uniqueModels().find((m) => m.key === data.split(':')[1]);
+    await api.sendMessage({
+      chat_id: chatId,
+      text: formatContact(model ? model.nameFa : ''),
+      parse_mode: 'HTML',
+      reply_markup: contactKeyboard(),
+    });
+    return;
+  }
+
+  // ---- admin-only callbacks below
+  if (!isAdmin) return;
+
+  if (data === 'admin:add') {
+    const rows = Object.entries(PRESETS).map(([id, p]) => [
+      { text: `${p.name} — ${p.hint}`, callback_data: `preset:${id}` },
+    ]);
+    rows.push([{ text: '⬅️ بازگشت', callback_data: 'm:admin' }]);
+    await edit(
+      'کدوم ارائه‌دهنده رو اضافه کنم؟\nپیش‌فرض‌ها فقط کلید می‌خوان؛ کاستوم هر سه فیلد رو می‌خواد.',
+      { inline_keyboard: rows },
+    );
+    return;
+  }
+
+  if (data.startsWith('preset:')) {
+    const presetId = data.split(':')[1];
+    const preset = PRESETS[presetId];
+    if (!preset) return;
+    const draft = {
+      id: `${presetId}-${Date.now()}`,
+      preset: presetId,
+      name: preset.name,
+      kind: preset.kind,
+      baseUrl: preset.baseUrl,
+      model: preset.model,
+      apiKey: '',
+    };
+    await setProviderDraft(from.id, draft);
+    await setUserState(from.id, 'admin_provider_base');
+    if (presetId === 'custom') {
+      await edit(
+        'Base URL ارائه‌دهنده را بفرست.\nمثلاً: https://api.example.com/v1',
+        { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
+      );
+    } else {
+      await edit(
+        `ارائه‌دهنده: ${preset.name}\nBase URL پیش‌فرض: ${preset.baseUrl}\nمدل پیش‌فرض: ${preset.model}\n\n` +
+          `اگه همین‌ها خوبه، «همین» رو بزن؛ وگرنه Base URL جدید رو بفرست.`,
+        { inline_keyboard: [[{ text: '✅ همین', callback_data: 'keep_base' }]] },
+      );
+    }
+    return;
+  }
+
+  if (data === 'keep_base') {
+    const draft = await getProviderDraft(from.id);
+    if (!draft) {
+      await setUserState(from.id, 'idle');
+      await edit('پیش‌نویس منقضی شده؛ دوباره از پنل ادمین شروع کن.', backToAdminKeyboard());
+      return;
+    }
+    await setUserState(from.id, 'admin_provider_model');
+    await edit(
+      `مدل را بفرست (پیش‌فرض: ${draft.model || '—'}).\nاگه همین پیش‌فرض خوبه، «همین» رو بزن.`,
+      { inline_keyboard: [[{ text: '✅ همین', callback_data: 'keep_model' }]] },
+    );
+    return;
+  }
+
+  if (data === 'keep_model') {
+    const draft = await getProviderDraft(from.id);
+    if (!draft) {
+      await setUserState(from.id, 'idle');
+      await edit('پیش‌نویس منقضی شده؛ دوباره از پنل ادمین شروع کن.', backToAdminKeyboard());
+      return;
+    }
+    await setUserState(from.id, 'admin_provider_key');
+    await edit(
+      'حالا کلید API را بفرست 🔑\nپیام تو بعد از خواندن حذف می‌شود و کلید هیچ‌جا نمایش داده نمی‌شود.',
+      { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
+    );
+    return;
+  }
+
+  if (data === 'admin:test_save' || data === 'admin:save_anyway') {
+    const draft = await getProviderDraft(from.id);
+    if (!draft) {
+      await edit('چیزی برای ذخیره نیست.', backToAdminKeyboard());
+      return;
+    }
+    const cfg = {
+      id: draft.id, name: draft.name, kind: draft.kind,
+      baseUrl: draft.baseUrl, model: draft.model, apiKey: draft.apiKey,
+      createdAt: Math.floor(Date.now() / 1000),
+    };
+    const err = validateProvider(cfg);
+    if (err) {
+      await edit(`❌ ${err}`, backToAdminKeyboard());
+      return;
+    }
+    if (data === 'admin:test_save') {
+      await edit('در حال تست اتصال… ⏳', { inline_keyboard: [] });
+      const res = await testProvider(cfg, fetch);
+      if (!res.ok) {
+        await edit(
+          `❌ تست ناموفق بود: ${res.msg}\nمی‌خوای با همین تنظیمات ذخیره‌اش کنم یا اصلاحش کنی؟`,
+          {
+            inline_keyboard: [
+              [{ text: '💾 همین‌طور ذخیره کن', callback_data: 'admin:save_anyway' }],
+              [{ text: '❌ لغو', callback_data: 'admin:cancel' }],
+            ],
+          },
+        );
+        return;
+      }
+    }
+    await saveProvider(cfg);
+    await setActiveProvider(cfg.id);
+    await clearProviderDraft(from.id);
+    await setUserState(from.id, 'idle');
+    await edit(`✅ ذخیره و فعال شد:\n\n${providerSummary(cfg)}`, adminKeyboard(cfg));
+    return;
+  }
+
+  if (data === 'admin:cancel') {
+    await clearProviderDraft(from.id);
+    await setUserState(from.id, 'idle');
+    await edit(await adminPanelText(), adminKeyboard(await getActiveProvider()));
+    return;
+  }
+
+  if (data === 'admin:list') {
+    const providers = await listProviders();
+    const activeId = (await getActiveProvider())?.id;
+    if (providers.length === 0) {
+      await edit('هنوز ارائه‌دهنده‌ای اضافه نشده.', backToAdminKeyboard());
+      return;
+    }
+    const lines = providers.map(
+      (p) => `• ${p.name} — ${p.model} — ${p.apiKey ? '****' + String(p.apiKey).slice(-4) : '(خالی)'}${p.id === activeId ? ' ✅ فعال' : ''}`,
+    );
+    const rows = providers.map((p) => [
+      { text: `${p.id === activeId ? '✅ ' : ''}${p.name}`, callback_data: `admin_use:${p.id}` },
+    ]);
+    rows.push([{ text: '⬅️ بازگشت', callback_data: 'm:admin' }]);
+    await edit('ارائه‌دهنده‌ها:\n' + lines.join('\n'), { inline_keyboard: rows });
+    return;
+  }
+
+  if (data.startsWith('admin_use:')) {
+    const ok = await setActiveProvider(data.split(':')[1]);
+    await edit(
+      ok ? 'ارائه‌دهنده فعال شد ✅' : 'پیدا نشد.',
+      adminKeyboard(await getActiveProvider()),
+    );
+    return;
+  }
+
+  if (data === 'admin:rate') {
+    await setUserState(from.id, 'admin_rate');
+    await edit(
+      'نرخ دلار (تومان برای هر ۱ دلار) را بفرست.\nمثلاً: ۱۲۰۰۰۰\nبرای حذف نرخ، ۰ بفرست.',
+      { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
+    );
+    return;
+  }
+
+  if (data === 'admin:log') {
+    const logs = await listRecentLogs(10);
+    if (logs.length === 0) {
+      await edit('هنوز درخواستی ثبت نشده.', backToAdminKeyboard());
+      return;
+    }
+    const lines = logs.map((e) => {
+      const ts = new Date((e.createdAt || 0) * 1000).toISOString().slice(5, 16).replace('T', ' ');
+      return `• ${ts} — ${e.modelKey || '—'} — ${e.ok ? '✅' : '❌'}`;
+    });
+    await edit('۱۰ درخواست اخیر:\n' + lines.join('\n'), backToAdminKeyboard());
+    return;
+  }
+}
+
+async function adminPanelText() {
+  const provider = await getActiveProvider();
+  const rate = await getExchangeRate();
+  return (
+    `پنل ادمین ⚙️\n\n` +
+    `ارائه‌دهنده‌ی فعال: ${provider ? `${provider.name} (${provider.model})` : '—'}\n` +
+    `نرخ دلار: ${rate ? `${rate.toLocaleString('en-US')} تومان` : 'تنظیم نشده'}`
+  );
+}

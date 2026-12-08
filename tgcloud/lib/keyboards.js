@@ -1,0 +1,88 @@
+// Inline / reply keyboards (plain objects, as in the reference bot).
+import { ADVISOR_TEHRAN, ADVISOR_TEHRAN_2, ADVISOR_SHIRAZ } from './constants.js';
+
+export function mainMenuKeyboard(isAdmin = false) {
+  const keyboard = [
+    [{ text: '🛋 دیدن مدل‌ها', callback_data: 'm:models' }],
+    [{ text: '📖 راهنما', callback_data: 'm:help' }],
+    [{ text: '📢 کانال مبل هلن', url: 'https://t.me/moble_helen' }],
+  ];
+  if (isAdmin) {
+    keyboard.push([{ text: '⚙️ پنل ادمین', callback_data: 'm:admin' }]);
+  }
+  return { inline_keyboard: keyboard };
+}
+
+export function mainReplyKeyboard(isAdmin = false) {
+  const rows = [
+    [{ text: '🛋 لیست مدل‌ها' }, { text: '📖 راهنما' }],
+  ];
+  if (isAdmin) rows.push([{ text: '⚙️ پنل ادمین' }]);
+  return {
+    keyboard: rows,
+    resize_keyboard: true,
+    input_field_placeholder: 'پست مبل رو فوروارد کن یا اسم مدل رو بنویس...',
+  };
+}
+
+export function modelsListKeyboard(models) {
+  const keyboard = models.map((m) => [
+    { text: `🛋 ${m.nameFa}`, callback_data: `model:${m.key}` },
+  ]);
+  keyboard.push([{ text: '🏠 منوی اصلی', callback_data: 'm:menu' }]);
+  return { inline_keyboard: keyboard };
+}
+
+export function afterRenderKeyboard(jobId, modelKey) {
+  return {
+    inline_keyboard: [
+      [{ text: '🔄 دوباره بساز', callback_data: `again:${jobId}` }],
+      [
+        { text: '📞 تماس با مشاور', callback_data: `contact:${modelKey}` },
+        { text: '🛋 مدل‌های دیگه', callback_data: 'm:models' },
+      ],
+    ],
+  };
+}
+
+export function contactKeyboard() {
+  return {
+    inline_keyboard: [
+      [{ text: `📞 تهران: ${ADVISOR_TEHRAN}`, url: `tel:${ADVISOR_TEHRAN}` }],
+      [{ text: `📞 تهران: ${ADVISOR_TEHRAN_2}`, url: `tel:${ADVISOR_TEHRAN_2}` }],
+      [{ text: `📞 شیراز: ${ADVISOR_SHIRAZ}`, url: `tel:${ADVISOR_SHIRAZ}` }],
+      [{ text: '🏠 منوی اصلی', callback_data: 'm:menu' }],
+    ],
+  };
+}
+
+export function cancelOnlyKeyboard() {
+  return {
+    keyboard: [[{ text: '❌ انصراف' }]],
+    resize_keyboard: true,
+    input_field_placeholder: '...',
+  };
+}
+
+export function adminKeyboard(activeProvider) {
+  const activeLine = activeProvider
+    ? `✅ فعال: ${activeProvider.name} (${activeProvider.model})`
+    : 'فعال: —';
+  return {
+    inline_keyboard: [
+      [{ text: '➕ افزودن ارائه‌دهنده', callback_data: 'admin:add' }],
+      [{ text: '📋 لیست ارائه‌دهنده‌ها', callback_data: 'admin:list' }],
+      [{ text: '💵 تنظیم نرخ دلار', callback_data: 'admin:rate' }],
+      [{ text: '🧾 درخواست‌های اخیر', callback_data: 'admin:log' }],
+      [{ text: '🏠 منوی اصلی', callback_data: 'm:menu' }],
+    ],
+  };
+}
+
+export function backToMenuKeyboard() {
+  return { inline_keyboard: [[{ text: '🏠 منوی اصلی', callback_data: 'm:menu' }]] };
+}
+
+export function backToAdminKeyboard() {
+  return { inline_keyboard: [[{ text: '⬅️ بازگشت به پنل ادمین', callback_data: 'm:admin' }]] };
+}
