@@ -348,9 +348,7 @@ function isImageCandidate(item, url) {
 }
 
 function extractManusImageUrl(task) {
-  const outputMsgs = (Array.isArray(task?.output) ? task.output : []).filter(
-    (m) => String(m?.role || '').toLowerCase() !== 'user',
-  );
+  const outputMsgs = Array.isArray(task?.output) ? task.output : [];
   const assistantMsgs = (Array.isArray(task?.messages) ? task.messages : []).filter(
     (m) => String(m?.role || '').toLowerCase() === 'assistant',
   );
@@ -366,7 +364,6 @@ function extractManusImageUrl(task) {
       for (const item of node) visit(item);
       return;
     }
-    if (String(node.role || '').toLowerCase() === 'user') return;
 
     const url = node.fileUrl || node.file_url || node.url;
     if (typeof url === 'string' && /^https?:\/\//i.test(url) && !isInputAttachment(node, url)) {
