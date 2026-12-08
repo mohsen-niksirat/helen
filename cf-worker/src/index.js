@@ -3,13 +3,23 @@ import { WorkflowEntrypoint } from 'cloudflare:workers';
 const TG_API = 'https://api.telegram.org';
 const RENDER_TIMEOUT_MS = 150_000;
 
-const RENDER_PROMPT =
-  'Place the exact sofa from the reference image(s) into the room photo. ' +
-  "Keep the sofa's exact shape, design, fabric pattern and colors unchanged. " +
-  'Scale it realistically to fit the room, use correct perspective, and match ' +
-  "the room's lighting and shadows. Put the sofa on the floor in the free " +
-  "space of the room. Photorealistic interior photo. Do not change the room's " +
-  'walls, floor, or other furniture.';
+function buildRenderPrompt(sofaCount, modelName) {
+  if (sofaCount > 0) {
+    return (
+      `Edit the room photo by placing the exact sofa set (${modelName}) from the reference image(s) into the room. ` +
+      'If the room already has an old sofa or seating in that area, REPLACE the old sofa with the new one cleanly. ' +
+      "Keep the new sofa's exact shape, design, fabric pattern, and colors unchanged. " +
+      "Scale it realistically to fit the room, use correct perspective, and match the room's lighting and shadows. " +
+      "Preserve the room's walls, floor, ceiling, windows, and background. Photorealistic interior photo."
+    );
+  }
+  return (
+    `Edit the room photo by placing a luxury classic/neoclassical sofa set (${modelName}) into the living room. ` +
+    'If the room already has an old sofa or seating in that area, REPLACE the old sofa with the new luxury sofa set cleanly. ' +
+    "Scale it realistically to fit the room, use correct perspective, and match the room's lighting and shadows. " +
+    "Preserve the room's walls, floor, ceiling, windows, and background. Photorealistic interior photo."
+  );
+}
 
 const FAILURE_MESSAGE_FA =
   'ساختن تصویر این بار نشد 😔\nیه بار دیگه امتحان کن؛ اگه باز هم نشد، عکس اتاق رو با نور بهتر و زاویه‌ی روبه‌رو دوباره بفرست.';
@@ -140,11 +150,10 @@ function buildGeminiBody(sofaB64s, roomB64, modelName) {
   const parts = [
     {
       text:
-        RENDER_PROMPT +
-        `\nSofa model: ${modelName}. ` +
+        buildRenderPrompt(sofaB64s.length, modelName) +
         (sofaB64s.length > 0
-          ? 'First image is the room, the following images are the sofa reference.'
-          : 'The image is the room.'),
+          ? ' First image is the room, the following images are the sofa reference.'
+          : ' The attached image is the room.'),
     },
   ];
   for (const b64 of [roomB64, ...sofaB64s]) {
@@ -248,11 +257,10 @@ function parseOpenRouterImageB64(data) {
 async function renderWithOpenRouter(provider, sofaB64s, roomB64, modelName) {
   const url = `${provider.baseUrl.trim().replace(/\/$/, '')}/chat/completions`;
   const promptText =
-    RENDER_PROMPT +
-    `\nSofa model: ${modelName}. ` +
+    buildRenderPrompt(sofaB64s.length, modelName) +
     (sofaB64s.length > 0
-      ? 'First image is the room, the following images are the sofa reference.'
-      : 'The image is the room.');
+      ? ' First image is the room, the following images are the sofa reference.'
+      : ' The attached image is the room.');
 
   const content = [
     { type: 'text', text: promptText },
@@ -294,7 +302,7 @@ async function renderWithOpenAiCompat(provider, sofaB64s, roomB64, modelName) {
     form.append('image', new Blob([base64ToBytes(b64)], { type: 'image/jpeg' }), `sofa${i}.jpg`);
   });
   form.append('model', provider.model.trim());
-  form.append('prompt', RENDER_PROMPT);
+  form.append('prompt', buildRenderPrompt(sofaB64s.length, modelName));
   form.append('n', '1');
   form.append('size', '1024x1024');
 
@@ -378,11 +386,10 @@ async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
       })),
     ];
     const prompt =
-      RENDER_PROMPT +
-      `\nSofa model: ${modelName}. ` +
+      buildRenderPrompt(sofaB64s.length, modelName) +
       (sofaB64s.length > 0
-        ? 'First attached image (room.jpg) is the room; the following image(s) are the sofa reference. '
-        : 'Attached image (room.jpg) is the room. ') +
+        ? ' First attached image (room.jpg) is the room; the following image(s) are the sofa reference. '
+        : ' Attached image (room.jpg) is the room. ') +
       'Return the rendered photorealistic image as an output file.';
 
     const res = await fetch(`${base}/tasks`, {
