@@ -16,10 +16,12 @@ import {
   getUserActiveJob,
   getJobById,
   listRecentLogs,
+  getManusTaskProvider,
   ADMIN_ID,
 } from '../lib/db.js';
 import { uniqueModels } from '../lib/catalog.js';
 import { PRESETS, createProviderDraft, maskKey, validateProvider, testProvider, providerSummary } from '../lib/providers.js';
+import { manusKeyPool, rotationActive } from '../lib/rotation.js';
 import { queueAndDispatchRender } from '../lib/renderDispatch.js';
 import { TEXTS } from '../lib/texts.js';
 import { formatWelcome, formatModelCard, formatContact } from '../lib/formatters.js';
@@ -116,6 +118,8 @@ export default async function (query) {
       key: old.modelKey,
       nameFa: old.modelName || old.modelKey,
     };
+    // Continue the same Manus chat → reuse the account that created it.
+    const manusProviderId = await getManusTaskProvider(jobId);
     await queueAndDispatchRender({
       userTgId: from.id,
       chatId,
@@ -125,6 +129,7 @@ export default async function (query) {
       provider,
       isAdmin: from.id === ADMIN_ID,
       manusTaskId: manusTaskId || null,
+      manusProviderId: manusProviderId || null,
     });
     return;
   }
@@ -243,7 +248,13 @@ export default async function (query) {
     await setActiveProvider(cfg.id);
     await clearProviderDraft(from.id);
     await setUserState(from.id, 'idle');
-    await edit(`✅ ذخیره و فعال شد:\n\n${providerSummary(cfg)}`, adminKeyboard(cfg));
+    await edit(
+      `✅ ذخیره و فعال شد:\n\n${providerSummary(cfg)}` +
+        (cfg.kind === 'manus'
+          ? `\n\n🔑 استخر کلید مانوس: ${manusKeyPool(await listProviders()).length} کلید — هر چت جدید با کلید بعدی ساخته می‌شود.`
+          : ''),
+      adminKeyboard(cfg),
+    );
     return;
   }
 
@@ -315,9 +326,13 @@ export default async function (query) {
 async function adminPanelText() {
   const provider = await getActiveProvider();
   const rate = await getExchangeRate();
+  const manusPool = manusKeyPool(await listProviders());
   return (
     `پنل ادمین ⚙️\n\n` +
     `ارائه‌دهنده‌ی فعال: ${provider ? `${provider.name} (${provider.model})` : '—'}\n` +
+    (provider && provider.kind === 'manus'
+      ? `استخر کلید مانوس: ${manusPool.length} کلید${rotationActive(manusPool) ? ' — چرخش فعال ✅' : ' — برای چرخش، حداقل ۲ کلید اضافه کن'}\n`
+      : '') +
     `نرخ دلار: ${rate ? `${rate.toLocaleString('en-US')} تومان` : 'تنظیم نشده'}`
   );
 }

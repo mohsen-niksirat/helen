@@ -109,12 +109,28 @@ test('worker trigger: buildWorkerPayload caps sofaFileIds at 3', () => {
     statusMessageId: 555,
     isAdmin: true,
     manusTaskId: 'task_abc123',
+    fallbackProviders: [1, 2, 3, 4, 5].map((i) => ({
+      id: `p${i}`,
+      kind: 'manus',
+      baseUrl: 'https://api.manus.ai/v1',
+      model: 'manus-1.6-lite',
+      apiKey: `k${i}`,
+      name: `Manus ${i}`,
+    })),
   });
   assert.equal(payload.jobId, 42);
   assert.equal(payload.statusMessageId, 555);
   assert.equal(payload.isAdmin, true);
   assert.equal(payload.manusTaskId, 'task_abc123');
   assert.deepEqual(payload.sofaFileIds, ['s1', 's2', 's3']);
+  assert.equal(payload.fallbackProviders.length, 4);
+  assert.deepEqual(payload.fallbackProviders[0], {
+    kind: 'manus',
+    baseUrl: 'https://api.manus.ai/v1',
+    model: 'manus-1.6-lite',
+    apiKey: 'k1',
+    name: 'Manus 1',
+  });
 });
 
 test('worker trigger: triggerRenderWorker sends Bearer secret and sanitizes errors', async () => {

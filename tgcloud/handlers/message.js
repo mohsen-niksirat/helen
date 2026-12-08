@@ -15,6 +15,7 @@ import {
   setExchangeRate,
   setWorkerConfig,
   getUserActiveJob,
+  listProviders,
   ADMIN_ID,
 } from '../lib/db.js';
 import {
@@ -25,6 +26,7 @@ import {
   planForwardedChannelPost,
 } from '../lib/catalog.js';
 import { validateBaseUrl, validateProvider, maskKey } from '../lib/providers.js';
+import { manusKeyPool, rotationActive } from '../lib/rotation.js';
 import { parseSetWorkerArgs } from '../lib/jobs.js';
 import { queueAndDispatchRender } from '../lib/renderDispatch.js';
 import { askSalesAgent } from '../lib/salesAgent.js';
@@ -443,11 +445,15 @@ export async function sendAdminPanel(chatId) {
   const provider = await getActiveProvider();
   const rate = await getExchangeRate();
   const rateText = rate ? `${rate.toLocaleString('en-US')} تومان` : 'تنظیم نشده';
+  const manusPool = provider && provider.kind === 'manus' ? manusKeyPool(await listProviders()) : [];
   await api.sendMessage({
     chat_id: chatId,
     text:
       `پنل ادمین ⚙️\n\n` +
       `ارائه‌دهنده‌ی فعال: ${provider ? `${provider.name} (${provider.model})` : '—'}\n` +
+      (manusPool.length
+        ? `استخر کلید مانوس: ${manusPool.length} کلید${rotationActive(manusPool) ? ' — چرخش فعال ✅' : ' — برای چرخش، حداقل ۲ کلید اضافه کن'}\n`
+        : '') +
       `نرخ دلار: ${rateText}`,
     reply_markup: adminKeyboard(provider),
   });

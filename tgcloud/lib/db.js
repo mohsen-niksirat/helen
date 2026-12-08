@@ -159,6 +159,39 @@ export async function setActiveProvider(id) {
   return true;
 }
 
+export async function getFallbackProviders(activeId) {
+  const all = await listProviders();
+  return all.filter((p) => p && p.id !== activeId && p.enabled !== false && p.apiKey);
+}
+
+// ---------------------------------------------------------------- manus key rotation
+
+// Round-robin cursor over the Manus key pool (see lib/rotation.js).
+// Stored as a settings row (manus_key_index); -1 = nothing used yet.
+// The stored value is the LAST used pool index; the next render uses
+// rotateIndex(pool.length, index) = (index + 1) % pool.length.
+export async function getManusKeyIndex() {
+  const raw = await getSetting('manus_key_index');
+  if (raw == null) return -1;
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) ? n : -1;
+}
+
+export async function setManusKeyIndex(i) {
+  const n = Math.floor(Number(i));
+  await setSetting('manus_key_index', String(Number.isFinite(n) ? n : -1));
+}
+
+// Which account created the Manus chat for a job (so regenerating inside
+// the same chat reuses the same key instead of rotating to another one).
+export async function getManusTaskProvider(jobId) {
+  return getJsonSetting(`manus_task_provider:${jobId}`, null);
+}
+
+export async function setManusTaskProvider(jobId, providerId) {
+  await setJsonSetting(`manus_task_provider:${jobId}`, providerId || null);
+}
+
 // ---------------------------------------------------------------- exchange rate
 
 export async function getExchangeRate() {

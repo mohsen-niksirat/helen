@@ -2,8 +2,14 @@ import { api, fetch } from 'sdk';
 import {
   getExchangeRate,
   getWorkerConfig,
+  getFallbackProviders,
+  listProviders,
+  getProvider,
   createRenderJob,
   updateJob,
+  getManusKeyIndex,
+  setManusKeyIndex,
+  setManusTaskProvider,
 } from './db.js';
 import {
   buildWorkerPayload,
@@ -11,6 +17,7 @@ import {
   sanitizeErrorText,
   formatWorkerTriggerError,
 } from './jobs.js';
+import { manusKeyPool, rotationActive, rotateIndex, poolAt } from './rotation.js';
 import { TEXTS } from './texts.js';
 import { formatRenderCaption } from './formatters.js';
 import { afterRenderKeyboard } from './keyboards.js';
@@ -28,6 +35,7 @@ export async function queueAndDispatchRender({
   provider,
   isAdmin = false,
   manusTaskId = null,
+  manusProviderId = null,
 }) {
   const workerCfg = await getWorkerConfig();
   const statusMsg = await api.sendMessage({
@@ -47,6 +55,35 @@ export async function queueAndDispatchRender({
 
   if (workerCfg && provider) {
     let failError = null;
+    const fallbackProviders = await getFallbackProviders(provider.id);
+    // Manus key rotation: a NEW Manus chat opens with the next key in the
+    // pool (round-robin); regenerating an existing chat (manusTaskId)
+    // reuses the account that created it, since the key must match the
+    // task's owner. Only the admin can add keys to the pool (/admin).
+    let effectiveProvider = provider;
+    if (provider.kind === 'manus') {
+      const pool = manusKeyPool(await listProviders());
+      if (manusTaskId) {
+        // "دوباره بساز" continues the SAME Manus chat — it must run with
+        // the account that created it (passed from the old job's mapping).
+        const saved = manusProviderId ? await getProvider(manusProviderId) : null;
+        if (saved && saved.kind === 'manus' && String(saved.apiKey || '').trim()) {
+          effectiveProvider = saved;
+        }
+      } else if (rotationActive(pool)) {
+        const idx = rotateIndex(pool.length, await getManusKeyIndex());
+        const rotated = poolAt(pool, idx);
+        if (rotated) {
+          effectiveProvider = rotated;
+          await setManusKeyIndex(idx);
+        }
+      }
+    }
+    const secrets = [
+      workerCfg.secret,
+      effectiveProvider.apiKey,
+      ...fallbackProviders.map((p) => p.apiKey),
+    ];
     try {
       const rate = await getExchangeRate();
       const payload = buildWorkerPayload({
@@ -55,26 +92,30 @@ export async function queueAndDispatchRender({
         model: { key: model.key, nameFa: model.nameFa },
         roomFileId,
         sofaFileIds: sofaFileIds || [],
-        provider,
+        provider: effectiveProvider,
         caption: formatRenderCaption(model, rate),
         replyMarkup: afterRenderKeyboard(job && job.id, model.key),
         statusMessageId: statusMsgId,
         isAdmin,
         manusTaskId,
+        fallbackProviders,
       });
       const res = await triggerRenderWorker(workerCfg, payload, fetch);
       if (res.ok && job && job.id) {
         await updateJob(job.id, { status: 'dispatched' });
+        // Remember which Manus account owns this chat so a later
+        // "دوباره بساز" continues it with the same key (works for both a
+        // brand-new chat and a continued one).
+        if (effectiveProvider.kind === 'manus' && effectiveProvider.id) {
+          await setManusTaskProvider(job.id, effectiveProvider.id);
+        }
       } else if (!res.ok) {
-        failError = sanitizeErrorText(
-          res.error || `HTTP ${res.status || 0}`,
-          [workerCfg.secret, provider.apiKey],
-        );
+        failError = sanitizeErrorText(res.error || `HTTP ${res.status || 0}`, secrets);
       }
     } catch (err) {
       failError = sanitizeErrorText(
         err && err.message ? err.message : 'worker trigger exception',
-        [workerCfg.secret, provider.apiKey],
+        secrets,
       );
     }
     if (failError) {

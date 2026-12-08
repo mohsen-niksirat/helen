@@ -30,7 +30,7 @@ export const PRESETS = {
     kind: 'manus',
     baseUrl: 'https://api.manus.ai/v1',
     model: 'manus-1.6-lite',
-    hint: 'فقط کلید API مانوس (مدل رایگان lite) لازم است.',
+    hint: 'فقط ادمین کلید می‌تواند اضافه کند — هر اکانت ~۱۰ رندر در روز؛ چند کلید اضافه کن تا هر چت جدید بین‌شان بچرخد.',
   },
   custom: {
     name: 'کاستوم',

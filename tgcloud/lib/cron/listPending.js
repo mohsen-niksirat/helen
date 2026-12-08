@@ -13,8 +13,12 @@ import {
   updateJob,
   getActiveProvider,
   getExchangeRate,
+  listProviders,
+  getManusKeyIndex,
+  setManusKeyIndex,
 } from '../db.js';
 import { pickClaimable } from '../jobs.js';
+import { manusKeyPool, rotationActive, rotateIndex, poolAt } from '../rotation.js';
 import { uniqueModels } from '../catalog.js';
 import { formatRenderCaption } from '../formatters.js';
 
@@ -35,11 +39,33 @@ export default async function (args, tick) {
   }
 
   const provider = await getActiveProvider();
+  // Manus key rotation: every claimed job opens a NEW Manus chat, so each
+  // job in the batch gets the next key round-robin (10 renders/day per
+  // Manus account — see lib/rotation.js). Each job carries its own
+  // provider override; the worker prefers job.provider.
+  let manusPool = null;
+  let keyStart = null;
+  if (provider && provider.kind === 'manus') {
+    manusPool = manusKeyPool(await listProviders());
+    if (rotationActive(manusPool)) {
+      keyStart = rotateIndex(manusPool.length, await getManusKeyIndex());
+      // Persist the LAST used index; the next tick starts at (start + n).
+      await setManusKeyIndex((keyStart + claim.length - 1) % manusPool.length);
+    }
+  }
+  const toJobProvider = (i) => {
+    if (keyStart == null) return null;
+    const p = poolAt(manusPool, keyStart + i);
+    return p
+      ? { kind: p.kind, baseUrl: p.baseUrl, model: p.model, apiKey: p.apiKey }
+      : null;
+  };
   const rate = await getExchangeRate();
   const models = uniqueModels();
   return {
-    jobs: claim.map((j) => {
+    jobs: claim.map((j, i) => {
       const model = models.find((m) => m.key === j.modelKey);
+      const jobProvider = toJobProvider(i);
       return {
         jobId: j.id,
         userTgId: j.userTgId,
@@ -51,6 +77,7 @@ export default async function (args, tick) {
         statusMessageId: j.statusMessageId || null,
         attempts: j.attempts,
         caption: model ? formatRenderCaption(model, rate) : `مدل «${j.modelName}» توی اتاق شما ✨`,
+        ...(jobProvider ? { provider: jobProvider } : {}),
       };
     }),
     provider: provider

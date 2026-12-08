@@ -142,6 +142,7 @@ export function buildWorkerPayload({
   statusMessageId = null,
   isAdmin = false,
   manusTaskId = null,
+  fallbackProviders = [],
 }) {
   const payload = {
     jobId,
@@ -156,6 +157,17 @@ export function buildWorkerPayload({
     isAdmin: Boolean(isAdmin),
   };
   if (manusTaskId) payload.manusTaskId = String(manusTaskId);
+  const fallbacks = (fallbackProviders || [])
+    .filter((p) => p && p.kind && p.baseUrl && p.model && p.apiKey)
+    .slice(0, 4)
+    .map((p) => ({
+      kind: p.kind,
+      baseUrl: p.baseUrl,
+      model: p.model,
+      apiKey: p.apiKey,
+      name: p.name || p.kind,
+    }));
+  if (fallbacks.length > 0) payload.fallbackProviders = fallbacks;
   return payload;
 }
 

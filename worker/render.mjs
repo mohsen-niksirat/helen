@@ -422,7 +422,9 @@ async function main() {
     }
     return;
   }
-  for (const job of jobs) await runJob(job, payload.provider);
+  // Each job may carry its own provider override (Manus key rotation —
+  // every new Manus chat runs with the next key in the pool).
+  for (const job of jobs) await runJob(job, job.provider || payload.provider);
 }
 
 // Only run when executed directly (importing this file in tests runs nothing).

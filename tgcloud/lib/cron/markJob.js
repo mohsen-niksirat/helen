@@ -11,7 +11,7 @@
 // this module through the management API directly (worker/tgcloudRun.mjs),
 // which sends dynamic args with the /run call. That is why markJob has
 // no schedule in tgcron.json.
-import { updateJob, logRequest, getJobById } from '../db.js';
+import { updateJob, logRequest, getJobById, setManusTaskProvider } from '../db.js';
 import { parseMarkArgs, validFinishStatus } from '../jobs.js';
 
 export default async function (args, tick) {
@@ -26,5 +26,7 @@ export default async function (args, tick) {
   }
   await updateJob(job.id, { status: parsed.status, error: parsed.error || null });
   await logRequest(job.id, job.userTgId, job.modelKey, parsed.status === 'done');
+  // The job is finished — its Manus chat → key mapping is no longer needed.
+  await setManusTaskProvider(job.id, null);
   return { ok: true, jobId: job.id, status: parsed.status };
 }
