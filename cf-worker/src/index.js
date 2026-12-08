@@ -331,47 +331,60 @@ async function renderWithOpenAiCompat(provider, sofaB64s, roomB64, modelName) {
 }
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp)(?:[?#].*)?$/i;
+const INPUT_ATTACHMENT_RE = /^(?:room|sofa\d*)\.(?:jpe?g|png|webp)$/i;
+
+function isInputAttachment(item, url) {
+  const urlBase = String(url || '').split(/[?#]/)[0].split('/').pop() || '';
+  const names = [item?.fileName, item?.filename, item?.name, urlBase];
+  return names.some((n) => typeof n === 'string' && INPUT_ATTACHMENT_RE.test(n.trim()));
+}
 
 function isImageCandidate(item, url) {
   const mime = String(item?.mimeType || item?.mime_type || '').toLowerCase();
   if (mime.startsWith('image/')) return true;
   if (item?.type === 'image') return true;
-  const name = String(item?.fileName || item?.filename || '');
+  const name = String(item?.fileName || item?.filename || item?.name || '');
   return IMAGE_EXT_RE.test(url) || IMAGE_EXT_RE.test(name);
 }
 
 function extractManusImageUrl(task) {
-  const roots = [
-    ...(Array.isArray(task?.output) ? task.output : []),
-    ...(Array.isArray(task?.messages) ? task.messages : []),
-    ...(Array.isArray(task?.files) ? task.files : []),
-  ];
-  let fallbackUrl = '';
+  const outputMsgs = (Array.isArray(task?.output) ? task.output : []).filter(
+    (m) => String(m?.role || '').toLowerCase() !== 'user',
+  );
+  const assistantMsgs = (Array.isArray(task?.messages) ? task.messages : []).filter(
+    (m) => String(m?.role || '').toLowerCase() === 'assistant',
+  );
+  const extraFiles = Array.isArray(task?.files) ? task.files : [];
+
+  let bestOutputFileImg = '';
+  let bestOutputFile = '';
+  let bestImage = '';
+
   const visit = (node) => {
-    if (!node || typeof node !== 'object') return '';
+    if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) {
-      for (const item of node) {
-        const found = visit(item);
-        if (found) return found;
-      }
-      return '';
+      for (const item of node) visit(item);
+      return;
     }
+    if (String(node.role || '').toLowerCase() === 'user') return;
+
     const url = node.fileUrl || node.file_url || node.url;
-    if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
-      if (isImageCandidate(node, url)) return url;
-      if (!fallbackUrl && (node.type === 'output_file' || node.fileUrl || node.file_url)) {
-        fallbackUrl = url;
-      }
+    if (typeof url === 'string' && /^https?:\/\//i.test(url) && !isInputAttachment(node, url)) {
+      const isImg = isImageCandidate(node, url);
+      const isOut = node.type === 'output_file';
+      if (isOut && isImg && !bestOutputFileImg) bestOutputFileImg = url;
+      else if (isOut && !bestOutputFile) bestOutputFile = url;
+      else if (isImg && !bestImage) bestImage = url;
     }
     for (const key of ['content', 'attachments', 'files']) {
-      if (node[key]) {
-        const found = visit(node[key]);
-        if (found) return found;
-      }
+      if (node[key]) visit(node[key]);
     }
-    return '';
   };
-  return visit(roots) || fallbackUrl;
+
+  visit(outputMsgs);
+  if (!bestOutputFileImg) visit(assistantMsgs);
+  if (!bestOutputFileImg && !bestOutputFile && !bestImage) visit(extraFiles);
+  return bestOutputFileImg || bestOutputFile || bestImage;
 }
 
 async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
@@ -436,6 +449,7 @@ async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
       if (status === 'completed') {
         const imageUrl = extractManusImageUrl(task);
         if (!imageUrl) throw new Error('Manus completed without an output image');
+        console.log('[manus] selected output URL:', imageUrl);
         const imgRes = await fetch(imageUrl, { signal: AbortSignal.timeout(30_000) });
         if (!imgRes.ok) {
           throw new Error(`Manus image download HTTP ${imgRes.status}`);

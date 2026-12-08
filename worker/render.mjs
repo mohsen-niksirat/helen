@@ -151,6 +151,58 @@ async function renderWithOpenAiCompat(provider, sofaImages, roomImage, modelName
   return parseOpenAiImage(await res.json());
 }
 
+function extractManusImageUrl(task) {
+  const imgRe = /\.(png|jpe?g|webp)(?:[?#].*)?$/i;
+  const inputRe = /^(?:room|sofa\d*)\.(?:jpe?g|png|webp)$/i;
+  const outputMsgs = (Array.isArray(task?.output) ? task.output : []).filter(
+    (m) => String(m?.role || '').toLowerCase() !== 'user',
+  );
+  const assistantMsgs = (Array.isArray(task?.messages) ? task.messages : []).filter(
+    (m) => String(m?.role || '').toLowerCase() === 'assistant',
+  );
+  const extraFiles = Array.isArray(task?.files) ? task.files : [];
+
+  let bestOutputFileImg = '';
+  let bestOutputFile = '';
+  let bestImage = '';
+
+  const visit = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    if (String(node.role || '').toLowerCase() === 'user') return;
+
+    const url = node.fileUrl || node.file_url || node.url;
+    if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+      const urlBase = url.split(/[?#]/)[0].split('/').pop() || '';
+      const names = [node.fileName, node.filename, node.name, urlBase];
+      const isInput = names.some((n) => typeof n === 'string' && inputRe.test(n.trim()));
+      if (!isInput) {
+        const mime = String(node.mimeType || node.mime_type || '').toLowerCase();
+        const isImg =
+          mime.startsWith('image/') ||
+          node.type === 'image' ||
+          imgRe.test(url) ||
+          names.some((n) => typeof n === 'string' && imgRe.test(n));
+        const isOut = node.type === 'output_file';
+        if (isOut && isImg && !bestOutputFileImg) bestOutputFileImg = url;
+        else if (isOut && !bestOutputFile) bestOutputFile = url;
+        else if (isImg && !bestImage) bestImage = url;
+      }
+    }
+    for (const k of ['content', 'attachments', 'files']) {
+      if (node[k]) visit(node[k]);
+    }
+  };
+
+  visit(outputMsgs);
+  if (!bestOutputFileImg) visit(assistantMsgs);
+  if (!bestOutputFileImg && !bestOutputFile && !bestImage) visit(extraFiles);
+  return bestOutputFileImg || bestOutputFile || bestImage;
+}
+
 async function renderWithManus(provider, sofaImages, roomImage, modelName) {
   const base = provider.baseUrl.replace(/\/$/, '');
   const attachments = [
@@ -183,7 +235,6 @@ async function renderWithManus(provider, sofaImages, roomImage, modelName) {
   const taskId = created?.task_id || created?.id || created?.data?.task_id || created?.data?.id;
   if (!taskId) throw new Error('Manus did not return a task_id');
 
-  const imgRe = /\.(png|jpe?g|webp)(?:[?#].*)?$/i;
   for (let i = 0; i < 24; i++) {
     await new Promise((r) => setTimeout(r, 5000));
     const pollRes = await fetch(`${base}/tasks/${encodeURIComponent(taskId)}`, {
@@ -197,26 +248,9 @@ async function renderWithManus(provider, sofaImages, roomImage, modelName) {
       throw new Error(`Manus ${status}`);
     }
     if (status === 'completed') {
-      const stack = [
-        ...(Array.isArray(task?.output) ? task.output : []),
-        ...(Array.isArray(task?.messages) ? task.messages : []),
-        ...(Array.isArray(task?.files) ? task.files : []),
-      ];
-      let imageUrl = '';
-      while (stack.length && !imageUrl) {
-        const node = stack.shift();
-        if (!node || typeof node !== 'object') continue;
-        const u = node.fileUrl || node.file_url || node.url;
-        const mime = String(node.mimeType || node.mime_type || '').toLowerCase();
-        if (typeof u === 'string' && /^https?:\/\//i.test(u) && (mime.startsWith('image/') || imgRe.test(u) || node.type === 'output_file')) {
-          imageUrl = u;
-          break;
-        }
-        for (const k of ['content', 'attachments', 'files']) {
-          if (Array.isArray(node[k])) stack.push(...node[k]);
-        }
-      }
+      const imageUrl = extractManusImageUrl(task);
       if (!imageUrl) throw new Error('Manus completed without an output image');
+      console.log('[manus] selected output URL:', imageUrl);
       const imgRes = await fetch(imageUrl, { signal: AbortSignal.timeout(30_000) });
       if (!imgRes.ok) throw new Error(`Manus image download HTTP ${imgRes.status}`);
       return Buffer.from(await imgRes.arrayBuffer());
