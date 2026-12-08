@@ -27,7 +27,13 @@ import {
   planForwardedChannelPost,
 } from '../lib/catalog.js';
 import { validateBaseUrl, validateProvider, maskKey } from '../lib/providers.js';
-import { parseSetWorkerArgs, buildWorkerPayload, triggerRenderWorker } from '../lib/jobs.js';
+import {
+  parseSetWorkerArgs,
+  buildWorkerPayload,
+  triggerRenderWorker,
+  sanitizeErrorText,
+  formatWorkerTriggerError,
+} from '../lib/jobs.js';
 import { CHANNEL_USERNAME } from '../lib/constants.js';
 import { TEXTS } from '../lib/texts.js';
 import { formatWelcome, formatModelCard, formatRenderCaption } from '../lib/formatters.js';
@@ -358,6 +364,9 @@ export default async function (message) {
     await setUserState(from.id, 'idle');
     await clearSession(from.id);
     if (workerCfg && provider) {
+      const isOwnerAdmin = from.id === ADMIN_ID;
+      const statusMsgId = statusMsg && statusMsg.message_id ? statusMsg.message_id : null;
+      let failError = null;
       try {
         const rate = await getExchangeRate();
         const payload = buildWorkerPayload({
@@ -369,16 +378,43 @@ export default async function (message) {
           provider,
           caption: formatRenderCaption(model, rate),
           replyMarkup: afterRenderKeyboard(job && job.id, model.key),
-          statusMessageId: statusMsg && statusMsg.message_id ? statusMsg.message_id : null,
+          statusMessageId: statusMsgId,
+          isAdmin: isOwnerAdmin,
         });
         const res = await triggerRenderWorker(workerCfg, payload, fetch);
         if (res.ok && job && job.id) {
           await updateJob(job.id, { status: 'dispatched' });
         } else if (!res.ok) {
-          console.error(`Worker trigger failed for job ${job && job.id}`);
+          failError = sanitizeErrorText(
+            res.error || `HTTP ${res.status || 0}`,
+            [workerCfg.secret, provider.apiKey],
+          );
         }
-      } catch {
-        console.error(`Worker trigger error for job ${job && job.id}`);
+      } catch (err) {
+        failError = sanitizeErrorText(
+          err && err.message ? err.message : 'worker trigger exception',
+          [workerCfg.secret, provider.apiKey],
+        );
+      }
+      if (failError) {
+        console.error(`Worker trigger failed for job ${job && job.id}: ${failError}`);
+        if (job && job.id) {
+          await updateJob(job.id, { status: 'failed', error: failError });
+        }
+        const errText = formatWorkerTriggerError(TEXTS.renderFailed, failError, isOwnerAdmin);
+        if (statusMsgId) {
+          try {
+            await api.editMessageText({
+              chat_id: chat.id,
+              message_id: statusMsgId,
+              text: errText,
+            });
+          } catch {
+            await api.sendMessage({ chat_id: chat.id, text: errText });
+          }
+        } else {
+          await api.sendMessage({ chat_id: chat.id, text: errText });
+        }
       }
     }
     console.log(`Render job ${job && job.id} queued for model ${model.key}`);

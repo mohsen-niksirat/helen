@@ -110,6 +110,26 @@ export function parseSetWorkerArgs(text) {
   return { url, secret };
 }
 
+export function sanitizeErrorText(msg, secrets = []) {
+  let out = String(msg || '').replace(/[\r\n]+/g, ' ').trim();
+  for (const s of secrets) {
+    if (s && String(s).length >= 4) {
+      out = out.split(String(s)).join('[REDACTED]');
+    }
+  }
+  out = out
+    .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED]')
+    .replace(/sk-[0-9A-Za-z_-]{10,}/g, '[REDACTED]')
+    .replace(/bot\d+:[0-9A-Za-z_-]+/g, 'bot[REDACTED]');
+  return out.slice(0, 200);
+}
+
+export function formatWorkerTriggerError(baseText, detail, isAdmin = false) {
+  if (!isAdmin || !detail) return baseText;
+  return `${baseText}\n\nجزئیات فنی [worker_trigger]: ${detail}`;
+}
+
 export function buildWorkerPayload({
   jobId,
   chatId,
@@ -120,6 +140,7 @@ export function buildWorkerPayload({
   caption,
   replyMarkup,
   statusMessageId = null,
+  isAdmin = false,
 }) {
   return {
     jobId,
@@ -131,6 +152,7 @@ export function buildWorkerPayload({
     caption,
     replyMarkup,
     statusMessageId,
+    isAdmin: Boolean(isAdmin),
   };
 }
 
@@ -138,6 +160,7 @@ export async function triggerRenderWorker(workerCfg, payload, fetchImpl = null) 
   if (!workerCfg || !workerCfg.url || !workerCfg.secret || typeof fetchImpl !== 'function') {
     return { ok: false, error: 'worker not configured' };
   }
+  const secrets = [workerCfg.secret, payload && payload.provider && payload.provider.apiKey];
   try {
     const res = await fetchImpl(workerCfg.url, {
       method: 'POST',
@@ -148,8 +171,19 @@ export async function triggerRenderWorker(workerCfg, payload, fetchImpl = null) 
       body: JSON.stringify(payload),
     });
     if (res && res.status >= 200 && res.status < 300) return { ok: true };
-    return { ok: false, status: res ? res.status : 0 };
+    const status = res ? res.status : 0;
+    let bodyText = '';
+    if (res && typeof res.text === 'function') {
+      try {
+        bodyText = sanitizeErrorText(await res.text(), secrets);
+      } catch {}
+    }
+    const error = bodyText ? `HTTP ${status}: ${bodyText}` : `HTTP ${status}`;
+    return { ok: false, status, error };
   } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : 'fetch failed' };
+    return {
+      ok: false,
+      error: sanitizeErrorText(err && err.message ? err.message : 'fetch failed', secrets),
+    };
   }
 }

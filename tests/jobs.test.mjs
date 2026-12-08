@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildJob, isJobActive, userMayStart, pickClaimable, parseMarkArgs, validFinishStatus,
   parseSetWorkerArgs, buildWorkerPayload, triggerRenderWorker,
+  sanitizeErrorText, formatWorkerTriggerError,
   MAX_PENDING_PER_CLAIM, ACTIVE_JOB_TTL_SEC,
 } from '../tgcloud/lib/jobs.js';
 import { isAdminId, ADMIN_ID } from '../tgcloud/lib/constants.js';
@@ -106,19 +107,21 @@ test('worker trigger: buildWorkerPayload caps sofaFileIds at 3', () => {
     caption: 'cap',
     replyMarkup: { inline_keyboard: [] },
     statusMessageId: 555,
+    isAdmin: true,
   });
   assert.equal(payload.jobId, 42);
   assert.equal(payload.statusMessageId, 555);
+  assert.equal(payload.isAdmin, true);
   assert.deepEqual(payload.sofaFileIds, ['s1', 's2', 's3']);
 });
 
-test('worker trigger: triggerRenderWorker sends Bearer secret and handles errors safely', async () => {
+test('worker trigger: triggerRenderWorker sends Bearer secret and sanitizes errors', async () => {
   const calls = [];
   const okFetch = async (url, opts) => {
     calls.push({ url, opts });
     return { status: 202 };
   };
-  const payload = { jobId: 7, chatId: 9 };
+  const payload = { jobId: 7, chatId: 9, provider: { apiKey: 'AIzaSySecretKey9999' } };
   const res = await triggerRenderWorker(
     { url: 'https://w.example.workers.dev/render', secret: 'sec-123' },
     payload,
@@ -131,10 +134,32 @@ test('worker trigger: triggerRenderWorker sends Bearer secret and handles errors
   assert.equal(calls[0].opts.headers.Authorization, 'Bearer sec-123');
   assert.equal(JSON.parse(calls[0].opts.body).jobId, 7);
 
+  const httpErr = await triggerRenderWorker(
+    { url: 'https://w.example.workers.dev/render', secret: 'sec-123' },
+    payload,
+    async () => ({ status: 401, text: async () => 'bad Bearer sec-123 and AIzaSySecretKey9999' }),
+  );
+  assert.equal(httpErr.ok, false);
+  assert.equal(httpErr.status, 401);
+  assert.doesNotMatch(httpErr.error, /sec-123/);
+  assert.doesNotMatch(httpErr.error, /AIzaSySecretKey9999/);
+  assert.match(httpErr.error, /HTTP 401/);
+
   const failRes = await triggerRenderWorker(
     { url: 'https://w.example.workers.dev/render', secret: 'sec-123' },
     payload,
-    async () => { throw new Error('network down'); },
+    async () => { throw new Error('network down sk-proj-secret1234567890'); },
   );
   assert.equal(failRes.ok, false);
+  assert.doesNotMatch(failRes.error, /sk-proj-secret1234567890/);
+});
+
+test('worker trigger: sanitizeErrorText and formatWorkerTriggerError hide secrets and gate admin details', () => {
+  const clean = sanitizeErrorText('err Bearer tok123 bot12345:AAbbCC_dd', ['my-secret']);
+  assert.doesNotMatch(clean, /tok123|AAbbCC_dd|my-secret/);
+  assert.equal(formatWorkerTriggerError('خطا', 'HTTP 500', false), 'خطا');
+  assert.equal(
+    formatWorkerTriggerError('خطا', 'HTTP 500', true),
+    'خطا\n\nجزئیات فنی [worker_trigger]: HTTP 500',
+  );
 });

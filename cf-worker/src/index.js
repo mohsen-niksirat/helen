@@ -101,6 +101,9 @@ function validatePayload(body) {
   if (body.replyMarkup !== undefined && (typeof body.replyMarkup !== 'object' || body.replyMarkup === null)) {
     return 'replyMarkup must be an object';
   }
+  if (body.isAdmin !== undefined && typeof body.isAdmin !== 'boolean') {
+    return 'isAdmin must be a boolean';
+  }
   return null;
 }
 
@@ -168,6 +171,41 @@ function parseOpenAiImageB64(data) {
   return b64;
 }
 
+function sanitizeErrorMessage(msg, secrets = []) {
+  let out = String(msg || 'unknown error');
+  for (const s of secrets) {
+    if (typeof s === 'string' && s.trim()) {
+      out = out.split(s.trim()).join('[REDACTED]');
+    }
+  }
+  out = out
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/sk-(?:proj-|or-v1-)?[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
+    .replace(/bot\d+:[A-Za-z0-9_-]{10,}/g, 'bot[REDACTED]')
+    .replace(/x-goog-api-key[:=]\s*\S+/gi, 'x-goog-api-key=[REDACTED]')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return out.length > 200 ? `${out.slice(0, 197)}...` : out;
+}
+
+async function readErrorSnippet(res) {
+  try {
+    const text = await res.text();
+    if (!text) return '';
+    try {
+      const parsed = JSON.parse(text);
+      const msg = parsed?.error?.message || parsed?.message || parsed?.error;
+      if (typeof msg === 'string' && msg.trim()) return msg.trim();
+    } catch {
+      // Not JSON; fall through to raw snippet.
+    }
+    return text.trim().slice(0, 140);
+  } catch {
+    return '';
+  }
+}
+
 async function renderWithGemini(provider, sofaB64s, roomB64, modelName) {
   const url = `${provider.baseUrl.trim().replace(/\/$/, '')}/models/${provider.model.trim()}:generateContent`;
   const res = await fetch(url, {
@@ -179,7 +217,10 @@ async function renderWithGemini(provider, sofaB64s, roomB64, modelName) {
     body: JSON.stringify(buildGeminiBody(sofaB64s, roomB64, modelName)),
     signal: AbortSignal.timeout(RENDER_TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
+  if (!res.ok) {
+    const snippet = await readErrorSnippet(res);
+    throw new Error(snippet ? `Gemini HTTP ${res.status}: ${snippet}` : `Gemini HTTP ${res.status}`);
+  }
   return parseGeminiImageB64(await res.json());
 }
 
@@ -201,7 +242,10 @@ async function renderWithOpenAiCompat(provider, sofaB64s, roomB64) {
     body: form,
     signal: AbortSignal.timeout(RENDER_TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(`image API HTTP ${res.status}`);
+  if (!res.ok) {
+    const snippet = await readErrorSnippet(res);
+    throw new Error(snippet ? `image API HTTP ${res.status}: ${snippet}` : `image API HTTP ${res.status}`);
+  }
   return parseOpenAiImageB64(await res.json());
 }
 
@@ -217,6 +261,7 @@ export class RenderWorkflow extends WorkflowEntrypoint {
       caption,
       replyMarkup,
       statusMessageId,
+      isAdmin,
     } = event.payload;
 
     const modelName = resolveModelName(model);
@@ -225,20 +270,29 @@ export class RenderWorkflow extends WorkflowEntrypoint {
       throw new Error('BOT_TOKEN secret is not configured');
     }
 
+    let stage = 'download_room';
+    const noRetry = { retries: { limit: 0 } };
+
     try {
-      const { roomB64, sofaB64s } = await step.do('download-photos', async () => {
-        const room = await downloadTelegramFileB64(botToken, roomFileId);
+      stage = 'download_room';
+      const roomB64 = await step.do('download_room', noRetry, async () => {
+        return await downloadTelegramFileB64(botToken, roomFileId);
+      });
+
+      stage = 'download_sofa';
+      const sofaB64s = await step.do('download_sofa', noRetry, async () => {
         const sofas = [];
         for (const fid of sofaFileIds) {
           sofas.push(await downloadTelegramFileB64(botToken, fid));
         }
-        return { roomB64: room, sofaB64s: sofas };
+        return sofas;
       });
 
+      stage = 'ai_render';
       const renderedB64 = await step.do(
-        'render-image',
+        'ai_render',
         {
-          retries: { limit: 2, delay: '2 seconds', backoff: 'constant' },
+          retries: { limit: 0 },
           timeout: '3 minutes',
         },
         async () => {
@@ -249,7 +303,8 @@ export class RenderWorkflow extends WorkflowEntrypoint {
         },
       );
 
-      await step.do('send-photo', async () => {
+      stage = 'send_photo';
+      await step.do('send_photo', noRetry, async () => {
         const imageBytes = base64ToBytes(renderedB64);
         const form = new FormData();
         form.append('chat_id', String(chatId));
@@ -286,12 +341,32 @@ export class RenderWorkflow extends WorkflowEntrypoint {
       console.log(`[job ${jobId}] delivered`);
       return { ok: true, jobId };
     } catch (err) {
-      console.error(`[job ${jobId}] FAILED: ${err?.message || 'unknown error'}`);
+      const safeDetail = sanitizeErrorMessage(err?.message || 'unknown error', [
+        botToken,
+        provider?.apiKey,
+        this.env.WORKER_SECRET,
+      ]);
+      console.error(`[job ${jobId}] FAILED [${stage}]: ${safeDetail}`);
+
+      const errorText = isAdmin
+        ? `${FAILURE_MESSAGE_FA}\n\nجزئیات فنی [${stage}]: ${safeDetail}`
+        : FAILURE_MESSAGE_FA;
+
       try {
-        await step.do('notify-failure', async () => {
+        await step.do('notify_failure', noRetry, async () => {
+          if (statusMessageId) {
+            try {
+              await tgCall(botToken, 'deleteMessage', {
+                chat_id: chatId,
+                message_id: statusMessageId,
+              });
+            } catch {
+              // Non-fatal if status message was already deleted.
+            }
+          }
           await tgCall(botToken, 'sendMessage', {
             chat_id: chatId,
-            text: FAILURE_MESSAGE_FA,
+            text: errorText,
           });
         });
       } catch {
@@ -344,6 +419,7 @@ export default {
         caption: payload.caption,
         replyMarkup: payload.replyMarkup,
         statusMessageId: payload.statusMessageId,
+        isAdmin: Boolean(payload.isAdmin),
       },
     });
 
