@@ -161,11 +161,12 @@ export function buildWorkerPayload({
     .filter((p) => p && p.kind && p.baseUrl && p.model && p.apiKey)
     .slice(0, 4)
     .map((p) => ({
+      id: p.id,
+      name: p.name || p.kind,
       kind: p.kind,
       baseUrl: p.baseUrl,
       model: p.model,
       apiKey: p.apiKey,
-      name: p.name || p.kind,
     }));
   if (fallbacks.length > 0) payload.fallbackProviders = fallbacks;
   return payload;

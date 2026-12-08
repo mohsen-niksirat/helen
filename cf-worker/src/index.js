@@ -3,7 +3,52 @@ import {
   isManusQuotaError,
   manusFailoverChain,
   manusTaskHitQuota,
+  nextQuotaResetSec,
 } from '../../tgcloud/lib/rotation.js';
+
+// Report to the bot through the Telegram Serverless management API (the
+// same POST /run the GitHub worker uses via tgcloud-api): run the
+// lib/cron/markManusKey module with dynamic args so the drained key is
+// marked unusable until the reset and the admin gets notified.
+function tgcronEntrySource(jobModule) {
+  return [
+    '// Generated for a single /run call. Never deployed.',
+    `import job from '../${jobModule}.js';`,
+    '',
+    'export default function (input) {',
+    '  return job(input.args, input.tick);',
+    '}',
+    '',
+  ].join('\n');
+}
+
+async function tgcloudRunModule(token, jobModule, args) {
+  const base = (globalThis.TG_CLOUD_API_URL || 'https://cloud.telegram.org').replace(/\/+$/, '');
+  const appId = String(token).split(':')[0];
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const getRes = await fetch(`${base}/${appId}/manage/get`, {
+    headers,
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!getRes.ok) throw new Error(`tgcloud GET /get HTTP ${getRes.status}`);
+  const deployed = await getRes.json();
+  const modules = deployed?.result?.canonical_modules || {};
+  const entry = 'endpoints/tgcron_entry';
+  const sources = { ...modules, [entry]: tgcronEntrySource(jobModule) };
+  const runRes = await fetch(`${base}/${appId}/manage/run`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      module: entry,
+      sources,
+      args: { args, tick: { job: jobModule.split('/').pop(), runId: `cfworker-${Date.now()}` } },
+      ctx: {},
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!runRes.ok) throw new Error(`tgcloud POST /run HTTP ${runRes.status}`);
+  return runRes.json();
+}
 
 const TG_API = 'https://api.telegram.org';
 const RENDER_TIMEOUT_MS = 150_000;
@@ -664,8 +709,9 @@ export class RenderWorkflow extends WorkflowEntrypoint {
       let renderedB64;
       let renderedMime = 'image/png';
       if (provider.kind === 'manus') {
-        // Manus daily quota (10 renders/account) — when a key is exhausted,
-        // fail over to the next Manus key from the pool.
+        // Manus drain policy — when a key hits its daily quota (10/10),
+        // mark it unusable in the bot (admin gets notified) and fail over
+        // to the next usable key from the pool.
         const chain = manusFailoverChain(
           provider,
           (Array.isArray(event.payload.fallbackProviders) ? event.payload.fallbackProviders : []),
@@ -693,7 +739,17 @@ export class RenderWorkflow extends WorkflowEntrypoint {
           } catch (err) {
             lastErr = err;
             if (!isManusQuotaError(err?.message) || i === chain.length - 1) throw err;
-            console.warn(`[job ${jobId}] Manus key #${i} hit its daily quota — failing over to the next key`);
+            console.warn(`[job ${jobId}] Manus key #${i} (${chain[i].name || chain[i].id || 'manus'}) hit its daily quota — failing over to the next key`);
+            if (chain[i].id && this.env.TGCLOUD_TOKEN) {
+              try {
+                await tgcloudRunModule(this.env.TGCLOUD_TOKEN, 'lib/cron/markManusKey', {
+                  providerId: chain[i].id,
+                  resetAt: nextQuotaResetSec(),
+                });
+              } catch (markErr) {
+                console.warn(`[job ${jobId}] markManusKey failed: ${markErr.message}`);
+              }
+            }
           }
         }
         if (!renderedB64 && lastErr) throw lastErr;

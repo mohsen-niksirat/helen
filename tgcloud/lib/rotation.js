@@ -1,13 +1,17 @@
-// Pure Manus key-pool rotation (no 'sdk' import — testable with plain node).
+// Pure Manus key-pool policy (no 'sdk' import — testable with plain node).
 //
 // Manus free tier: ~10 image generations/edits per day per ACCOUNT. The
 // admin (and only the admin — /admin wizard is behind the isAdmin checks)
 // adds several Manus API keys; each key is saved as its own Manus provider
-// via /admin → ➕ افزودن ارائه‌دهنده → Manus. Every NEW Manus chat/task
-// opens with the NEXT key round-robin, so the daily quota spreads evenly
-// across accounts. Regenerating inside the same chat ("🔄 دوباره بساز"
-// with manusTaskId) reuses the account that created that task instead of
-// rotating — the API key must match the task's owner.
+// via /admin → ➕ افزودن ارائه‌دهنده → Manus.
+//
+// Policy — SEQUENTIAL DRAIN (top → bottom):
+//   • Keys are used in the order they were added. The FIRST key without
+//     an active exhaustion mark is used for every render until Manus
+//     refuses with the daily quota message; then the next key takes over.
+//   • A refused key is marked exhausted (lib/cron/markManusKey, called by
+//     both the cf-worker and the GitHub worker) until the next 00:00 UTC
+//     reset (= 03:30 Tehran), and the admin gets a direct message.
 
 // All usable Manus providers: kind=manus, enabled, non-empty key,
 // oldest first (rotation order = the order keys were added in /admin).
@@ -17,24 +21,29 @@ export function manusKeyPool(providers) {
     .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
 }
 
-// Rotation needs at least 2 usable keys.
-export function rotationActive(pool) {
-  return Array.isArray(pool) && pool.length >= 2;
+// Rotation is a thing of the past — drain needs 1+ usable key.
+
+// Epoch second of the next 00:00 UTC (Manus daily quota reset;
+// = 03:30 Tehran, Iran has no DST).
+export function nextQuotaResetSec(nowSec = Math.floor(Date.now() / 1000)) {
+  return Math.floor(nowSec / 86400) * 86400 + 86400;
 }
 
-// Next pool index after prevIndex: -1 (unset) → 0, then wraps.
-// The modulo also survives keys being added/removed later.
-export function rotateIndex(poolLength, prevIndex = -1) {
-  if (!Number.isInteger(poolLength) || poolLength <= 0) return -1;
-  const prev = Number.isFinite(prevIndex) ? Math.floor(prevIndex) : -1;
-  return (prev + 1) % poolLength;
+// HH:MM wall-clock in Tehran (UTC+03:30, fixed) for an epoch second.
+export function formatTehranClock(epochSec) {
+  const t = new Date((Number(epochSec) + 3.5 * 3600) * 1000);
+  const hh = String(t.getUTCHours()).padStart(2, '0');
+  const mm = String(t.getUTCMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
 }
 
-// Config at a pool index; negative and oversized indices wrap.
-export function poolAt(pool, index) {
-  if (!Array.isArray(pool) || pool.length === 0) return null;
-  const i = ((Number.isFinite(index) ? Math.floor(index) : 0) % pool.length + pool.length) % pool.length;
-  return pool[i];
+// Keys without an active exhaustion mark, in pool order. `exhausted` maps
+// providerId → reset epoch second (marks older than nowSec are expired).
+export function usableKeys(pool, exhausted = {}, nowSec = Math.floor(Date.now() / 1000)) {
+  return (pool || []).filter((p) => {
+    const ex = p && p.id ? Number(exhausted[p.id]) : NaN;
+    return !Number.isFinite(ex) || ex <= nowSec;
+  });
 }
 
 // ---------------------------------------------------------------- quota & failover

@@ -7,8 +7,7 @@ import {
   getProvider,
   createRenderJob,
   updateJob,
-  getManusKeyIndex,
-  setManusKeyIndex,
+  getManusKeyExhausted,
   setManusTaskProvider,
 } from './db.js';
 import {
@@ -17,7 +16,7 @@ import {
   sanitizeErrorText,
   formatWorkerTriggerError,
 } from './jobs.js';
-import { manusKeyPool, rotationActive, rotateIndex, poolAt } from './rotation.js';
+import { manusKeyPool, usableKeys } from './rotation.js';
 import { TEXTS } from './texts.js';
 import { formatRenderCaption } from './formatters.js';
 import { afterRenderKeyboard } from './keyboards.js';
@@ -55,14 +54,20 @@ export async function queueAndDispatchRender({
 
   if (workerCfg && provider) {
     let failError = null;
-    const fallbackProviders = await getFallbackProviders(provider.id);
-    // Manus key rotation: a NEW Manus chat opens with the next key in the
-    // pool (round-robin); regenerating an existing chat (manusTaskId)
-    // reuses the account that created it, since the key must match the
-    // task's owner. Only the admin can add keys to the pool (/admin).
+    // Manus drain policy: use the FIRST key (top → bottom, order added in
+    // /admin) that has no active exhaustion mark; when Manus refuses with
+    // the daily quota message, markManusKey marks it and the workers fail
+    // over to the next usable key. See lib/rotation.js.
     let effectiveProvider = provider;
+    let manusFallbacks = null;
+    let allKeysExhausted = false;
     if (provider.kind === 'manus') {
       const pool = manusKeyPool(await listProviders());
+      const exhausted = {};
+      for (const p of pool) {
+        exhausted[p.id] = await getManusKeyExhausted(p.id);
+      }
+      const usable = usableKeys(pool, exhausted);
       if (manusTaskId) {
         // "دوباره بساز" continues the SAME Manus chat — it must run with
         // the account that created it (passed from the old job's mapping).
@@ -70,15 +75,36 @@ export async function queueAndDispatchRender({
         if (saved && saved.kind === 'manus' && String(saved.apiKey || '').trim()) {
           effectiveProvider = saved;
         }
-      } else if (rotationActive(pool)) {
-        const idx = rotateIndex(pool.length, await getManusKeyIndex());
-        const rotated = poolAt(pool, idx);
-        if (rotated) {
-          effectiveProvider = rotated;
-          await setManusKeyIndex(idx);
-        }
+      } else if (usable.length > 0) {
+        effectiveProvider = usable[0];
+        manusFallbacks = usable.slice(1, 5);
+      } else {
+        allKeysExhausted = true;
       }
     }
+
+    if (allKeysExhausted) {
+      // Every key is drained — fail this job with a clear message. It will
+      // succeed again after the 00:00 UTC (03:30 Tehran) reset.
+      if (job && job.id) {
+        await updateJob(job.id, { status: 'failed', error: 'all manus keys exhausted' });
+      }
+      const quotaText =
+        'ظرفیت امروزِ همه‌ی کلیدهای مانوس پر شده (هر حساب ۱۰ رندر در روز) 🕐\n' +
+        'سهمیه هر شب ساعت ۳:۳۰ بامداد به وقت ایران شارژ می‌شود؛ بعد از آن دوباره امتحان کن.';
+      if (statusMsgId) {
+        try {
+          await api.editMessageText({ chat_id: chatId, message_id: statusMsgId, text: quotaText });
+        } catch {
+          await api.sendMessage({ chat_id: chatId, text: quotaText });
+        }
+      } else {
+        await api.sendMessage({ chat_id: chatId, text: quotaText });
+      }
+      return job;
+    }
+
+    const fallbackProviders = manusFallbacks || (await getFallbackProviders(provider.id));
     const secrets = [
       workerCfg.secret,
       effectiveProvider.apiKey,

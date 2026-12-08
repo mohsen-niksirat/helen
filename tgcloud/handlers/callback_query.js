@@ -17,11 +17,12 @@ import {
   getJobById,
   listRecentLogs,
   getManusTaskProvider,
+  getManusKeyExhausted,
   ADMIN_ID,
 } from '../lib/db.js';
 import { uniqueModels } from '../lib/catalog.js';
 import { PRESETS, createProviderDraft, maskKey, validateProvider, testProvider, providerSummary } from '../lib/providers.js';
-import { manusKeyPool, rotationActive } from '../lib/rotation.js';
+import { manusKeyPool, usableKeys, formatTehranClock } from '../lib/rotation.js';
 import { queueAndDispatchRender } from '../lib/renderDispatch.js';
 import { TEXTS } from '../lib/texts.js';
 import { formatWelcome, formatModelCard, formatContact } from '../lib/formatters.js';
@@ -251,7 +252,7 @@ export default async function (query) {
     await edit(
       `✅ ذخیره و فعال شد:\n\n${providerSummary(cfg)}` +
         (cfg.kind === 'manus'
-          ? `\n\n🔑 استخر کلید مانوس: ${manusKeyPool(await listProviders()).length} کلید — هر چت جدید با کلید بعدی ساخته می‌شود.`
+          ? `\n\n🔑 کلید به استخر مانوس اضافه شد — به ترتیب از بالا استفاده می‌شود و بعد از پرشدن سهمیه، کلید بعدی ادامه می‌دهد.`
           : ''),
       adminKeyboard(cfg),
     );
@@ -272,13 +273,22 @@ export default async function (query) {
       await edit('هنوز ارائه‌دهنده‌ای اضافه نشده.', backToAdminKeyboard());
       return;
     }
-    const lines = providers.map(
-      (p) => `• ${p.name} — ${p.model} — ${maskKey(p.apiKey)}${p.id === activeId ? ' ✅ فعال' : ''}`,
-    );
-    const rows = providers.map((p) => [
-      { text: `${p.id === activeId ? '✅ ' : ''}${p.name} (${maskKey(p.apiKey)})`, callback_data: `admin_use:${p.id}` },
-      { text: '🗑 حذف', callback_data: `admin_del:${p.id}` },
-    ]);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const lines = [];
+    const rows = [];
+    for (const p of providers) {
+      const ex = p.kind === 'manus' ? await getManusKeyExhausted(p.id) : 0;
+      const drained = ex > nowSec;
+      lines.push(
+        `• ${p.name} — ${p.model} — ${maskKey(p.apiKey)}` +
+          (drained ? ` ⏸ تا ساعت ${formatTehranClock(ex)}` : '') +
+          (p.id === activeId ? ' ✅ فعال' : ''),
+      );
+      rows.push([
+        { text: `${p.id === activeId ? '✅ ' : ''}${p.name} (${maskKey(p.apiKey)})${drained ? ' ⏸' : ''}`, callback_data: `admin_use:${p.id}` },
+        { text: '🗑 حذف', callback_data: `admin_del:${p.id}` },
+      ]);
+    }
     rows.push([{ text: '⬅️ بازگشت', callback_data: 'm:admin' }]);
     await edit('ارائه‌دهنده‌ها:\n' + lines.join('\n'), { inline_keyboard: rows });
     return;
@@ -326,13 +336,23 @@ export default async function (query) {
 async function adminPanelText() {
   const provider = await getActiveProvider();
   const rate = await getExchangeRate();
-  const manusPool = manusKeyPool(await listProviders());
+  const pool = manusKeyPool(await listProviders());
+  const nowSec = Math.floor(Date.now() / 1000);
+  const exhausted = {};
+  let exhaustedUntil = '';
+  for (const p of pool) {
+    exhausted[p.id] = await getManusKeyExhausted(p.id);
+    if (exhausted[p.id] > nowSec) exhaustedUntil = formatTehranClock(exhausted[p.id]);
+  }
+  const usable = usableKeys(pool, exhausted, nowSec).length;
+  const manusLine =
+    provider && provider.kind === 'manus' && pool.length
+      ? `کلیدهای مانوس: ${usable} از ${pool.length} آماده${usable < pool.length ? ` (بقیه تا ساعت ${exhaustedUntil})` : ''}\n`
+      : '';
   return (
     `پنل ادمین ⚙️\n\n` +
     `ارائه‌دهنده‌ی فعال: ${provider ? `${provider.name} (${provider.model})` : '—'}\n` +
-    (provider && provider.kind === 'manus'
-      ? `استخر کلید مانوس: ${manusPool.length} کلید${rotationActive(manusPool) ? ' — چرخش فعال ✅' : ' — برای چرخش، حداقل ۲ کلید اضافه کن'}\n`
-      : '') +
+    manusLine +
     `نرخ دلار: ${rate ? `${rate.toLocaleString('en-US')} تومان` : 'تنظیم نشده'}`
   );
 }

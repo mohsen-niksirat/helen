@@ -14,11 +14,10 @@ import {
   getActiveProvider,
   getExchangeRate,
   listProviders,
-  getManusKeyIndex,
-  setManusKeyIndex,
+  getManusKeyExhausted,
 } from '../db.js';
 import { pickClaimable } from '../jobs.js';
-import { manusKeyPool, rotationActive, rotateIndex, poolAt } from '../rotation.js';
+import { manusKeyPool, usableKeys } from '../rotation.js';
 import { uniqueModels } from '../catalog.js';
 import { formatRenderCaption } from '../formatters.js';
 
@@ -39,46 +38,47 @@ export default async function (args, tick) {
   }
 
   const provider = await getActiveProvider();
-  // Manus key rotation: every claimed job opens a NEW Manus chat, so each
-  // job in the batch gets the next key round-robin (10 renders/day per
-  // Manus account — see lib/rotation.js). Each job carries its own
-  // provider override; the worker prefers job.provider.
-  let manusPool = null;
-  let keyStart = null;
+  // Manus drain policy (lib/rotation.js): every claimed job uses the FIRST
+  // key (top → bottom) without an active exhaustion mark. The rest of the
+  // usable keys ride along as the failover chain — the worker moves to the
+  // next one when Manus reports the account's daily quota (10/10).
+  let manusPrimary = null;
+  let manusRest = [];
   if (provider && provider.kind === 'manus') {
-    manusPool = manusKeyPool(await listProviders());
-    if (rotationActive(manusPool)) {
-      keyStart = rotateIndex(manusPool.length, await getManusKeyIndex());
-      // Persist the LAST used index; the next tick starts at (start + n).
-      await setManusKeyIndex((keyStart + claim.length - 1) % manusPool.length);
+    const pool = manusKeyPool(await listProviders());
+    const exhausted = {};
+    for (const p of pool) {
+      exhausted[p.id] = await getManusKeyExhausted(p.id);
     }
+    const usable = usableKeys(pool, exhausted);
+    if (usable.length === 0) {
+      // All keys drained — leave the jobs PENDING (they render
+      // automatically after the 00:00 UTC reset) and skip this tick.
+      return {
+        jobs: [],
+        claimed: 0,
+        requeued: requeue.length,
+        allKeysExhausted: true,
+      };
+    }
+    const toCfg = (p) => ({
+      id: p.id,
+      name: p.name,
+      kind: p.kind,
+      baseUrl: p.baseUrl,
+      model: p.model,
+      apiKey: p.apiKey,
+    });
+    manusPrimary = toCfg(usable[0]);
+    manusRest = usable.slice(1, 5).map(toCfg);
   }
-  const toJobProvider = (i) => {
-    if (keyStart == null) return null;
-    const p = poolAt(manusPool, keyStart + i);
-    return p
-      ? { kind: p.kind, baseUrl: p.baseUrl, model: p.model, apiKey: p.apiKey }
-      : null;
-  };
-  // Quota failover chain per job: the keys AFTER the assigned one, in
-  // rotation order (max 4, like fallbackProviders). The worker moves to
-  // the next key when Manus reports the account's daily quota is gone.
-  const toJobFailover = (i) => {
-    if (keyStart == null || manusPool.length < 2) return null;
-    const rest = [];
-    for (let k = 1; k < manusPool.length && rest.length < 4; k++) {
-      const p = poolAt(manusPool, keyStart + i + k);
-      if (p) rest.push({ kind: p.kind, baseUrl: p.baseUrl, model: p.model, apiKey: p.apiKey });
-    }
-    return rest;
-  };
+  const toJobProvider = () => manusPrimary;
   const rate = await getExchangeRate();
   const models = uniqueModels();
   return {
     jobs: claim.map((j, i) => {
       const model = models.find((m) => m.key === j.modelKey);
-      const jobProvider = toJobProvider(i);
-      const jobFailover = toJobFailover(i);
+      const jobProvider = manusPrimary ? toJobProvider() : null;
       return {
         jobId: j.id,
         userTgId: j.userTgId,
@@ -91,7 +91,7 @@ export default async function (args, tick) {
         attempts: j.attempts,
         caption: model ? formatRenderCaption(model, rate) : `مدل «${j.modelName}» توی اتاق شما ✨`,
         ...(jobProvider ? { provider: jobProvider } : {}),
-        ...(jobFailover && jobFailover.length ? { manusPool: jobFailover } : {}),
+        ...(manusPrimary && manusRest.length ? { manusPool: manusRest } : {}),
       };
     }),
     provider: provider

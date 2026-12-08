@@ -1,20 +1,23 @@
-// Tests for the Manus key-pool rotation (tgcloud/lib/rotation.js).
-// Manus free tier: ~10 image renders per day per ACCOUNT. Several keys are
-// added (admin-only) and every NEW Manus chat uses the next key round-robin.
+// Tests for the Manus key-pool policy (tgcloud/lib/rotation.js).
+// Manus free tier: ~10 image renders per day per ACCOUNT. Keys are used
+// SEQUENTIALLY (drain): the first key without an exhaustion mark serves
+// every render until Manus refuses with the daily quota message; then the
+// next key takes over, the drained one is marked until 00:00 UTC reset
+// (= 03:30 Tehran) and the admin gets a direct message.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   manusKeyPool,
-  rotationActive,
-  rotateIndex,
-  poolAt,
   isManusQuotaText,
   isManusQuotaError,
   manusTaskHitQuota,
   manusFailoverChain,
+  nextQuotaResetSec,
+  formatTehranClock,
+  usableKeys,
 } from '../tgcloud/lib/rotation.js';
 
-test('manus pool: keeps only enabled manus providers with a key, oldest first', () => {
+test('manus pool: keeps only enabled manus providers with a key, oldest first (drain order)', () => {
   const providers = [
     { id: 'gemini-1', kind: 'gemini', apiKey: 'AIza1234', createdAt: 1 },
     { id: 'manus-b', kind: 'manus', apiKey: 'key-b', createdAt: 20 },
@@ -32,71 +35,6 @@ test('manus pool: handles null/undefined input', () => {
   assert.deepEqual(manusKeyPool(null), []);
   assert.deepEqual(manusKeyPool(undefined), []);
   assert.deepEqual(manusKeyPool([]), []);
-});
-
-test('rotation: starts at 0 and wraps', () => {
-  assert.equal(rotateIndex(3, -1), 0); // first render ever -> key 0
-  assert.equal(rotateIndex(3, 0), 1);
-  assert.equal(rotateIndex(3, 1), 2);
-  assert.equal(rotateIndex(3, 2), 0);
-  assert.equal(rotateIndex(1, 0), 0); // single key always 0
-  assert.equal(rotateIndex(0, 0), -1); // empty pool
-});
-
-test('rotation: survives keys added/removed (modulo over pool size)', () => {
-  assert.equal(rotateIndex(4, 6), 3); // (6+1)%4
-  assert.equal(rotateIndex(2, 7), 0); // (7+1)%2
-});
-
-test('poolAt wraps negative and oversized indices', () => {
-  const pool = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
-  assert.equal(poolAt(pool, -1).id, 'c');
-  assert.equal(poolAt(pool, 0).id, 'a');
-  assert.equal(poolAt(pool, 3).id, 'a');
-  assert.equal(poolAt(pool, 4).id, 'b');
-  assert.equal(poolAt([], 0), null);
-  assert.equal(poolAt(null, 0), null);
-});
-
-test('rotation needs at least 2 usable keys', () => {
-  assert.equal(rotationActive([]), false);
-  assert.equal(rotationActive([{ id: 'm', kind: 'manus', apiKey: 'k' }]), false);
-  assert.equal(
-    rotationActive([
-      { id: 'm1', kind: 'manus', apiKey: 'k1' },
-      { id: 'm2', kind: 'manus', apiKey: 'k2' },
-    ]),
-    true,
-  );
-});
-
-test('30 renders over 3 accounts spread exactly 10 per account (daily quota)', () => {
-  let prev = -1;
-  const used = [0, 0, 0];
-  for (let i = 0; i < 30; i++) {
-    const idx = rotateIndex(3, prev);
-    used[idx] += 1;
-    prev = idx;
-  }
-  assert.deepEqual(used, [10, 10, 10]);
-});
-
-test('a batch of jobs gets consecutive distinct keys and the cursor lands on the last used one', () => {
-  // Mirrors the listPending cron logic: start = (prev+1)%n, jobs use
-  // start..start+n-1, cursor saved as the LAST used index.
-  const pool = [{ id: 'k1' }, { id: 'k2' }, { id: 'k3' }];
-  let prev = -1;
-  const run = (batchSize) => {
-    const start = rotateIndex(pool.length, prev);
-    const picked = [];
-    for (let i = 0; i < batchSize; i++) picked.push(poolAt(pool, start + i).id);
-    prev = (start + batchSize - 1) % pool.length;
-    return picked;
-  };
-  assert.deepEqual(run(2), ['k1', 'k2']);
-  assert.deepEqual(run(2), ['k3', 'k1']);
-  assert.deepEqual(run(1), ['k2']);
-  assert.deepEqual(run(5), ['k3', 'k1', 'k2', 'k3', 'k1']); // wraps inside a batch
 });
 
 test('quota detection: the real Manus refusal text is recognized', () => {
@@ -139,4 +77,54 @@ test('failover chain: assigned key first, dedup by key, manus-only', () => {
   ];
   const chain = manusFailoverChain(primary, pool);
   assert.deepEqual(chain.map((p) => p.id), ['a', 'b', 'c']);
+});
+
+test('quota reset: next 00:00 UTC and Tehran clock formatting', () => {
+  // 2026-12-08 10:00 UTC → next reset is 2026-12-09 00:00 UTC.
+  const now = Date.UTC(2026, 11, 8, 10, 0, 0) / 1000;
+  const reset = nextQuotaResetSec(now);
+  assert.equal(reset, Date.UTC(2026, 11, 9, 0, 0, 0) / 1000);
+  // 00:00 UTC == 03:30 Tehran (no DST in Iran).
+  assert.equal(formatTehranClock(reset), '03:30');
+  // Exactly at midnight UTC, the next reset is the following day.
+  const atMidnight = Date.UTC(2026, 11, 9, 0, 0, 0) / 1000;
+  assert.equal(nextQuotaResetSec(atMidnight), Date.UTC(2026, 11, 10, 0, 0, 0) / 1000);
+});
+
+test('drain: usableKeys skips exhausted keys in pool order, expired marks are usable again', () => {
+  const pool = [
+    { id: 'k1', kind: 'manus', apiKey: 'a' },
+    { id: 'k2', kind: 'manus', apiKey: 'b' },
+    { id: 'k3', kind: 'manus', apiKey: 'c' },
+  ];
+  const now = 1000;
+  const exhausted = { k1: 2000, k2: 900 }; // k1 drained until 2000, k2 mark expired
+  assert.deepEqual(usableKeys(pool, exhausted, now).map((p) => p.id), ['k2', 'k3']);
+  assert.deepEqual(usableKeys(pool, {}, now).map((p) => p.id), ['k1', 'k2', 'k3']);
+  assert.deepEqual(usableKeys(pool, { k1: 2000, k2: 2000, k3: 2000 }, now), []);
+  assert.deepEqual(usableKeys(null, {}, now), []);
+});
+
+test('drain simulation: 10 renders on key1, then the key is marked and key2 takes over', () => {
+  // Mirrors the dispatch logic: always usable[0] as primary, rest failover.
+  const pool = [
+    { id: 'k1', kind: 'manus', apiKey: 'a' },
+    { id: 'k2', kind: 'manus', apiKey: 'b' },
+    { id: 'k3', kind: 'manus', apiKey: 'c' },
+  ];
+  const exhausted = {};
+  const now = 1000;
+  const pick = () => usableKeys(pool, exhausted, now)[0]?.id || null;
+  const renders = [];
+  for (let i = 0; i < 12; i++) {
+    const key = pick();
+    renders.push(key);
+    // After 10 successful renders, Manus refuses and markManusKey marks it.
+    const usedCount = renders.filter((k) => k === key).length;
+    if (usedCount >= 10) exhausted[key] = nextQuotaResetSec(now);
+  }
+  assert.deepEqual(renders, [
+    'k1', 'k1', 'k1', 'k1', 'k1', 'k1', 'k1', 'k1', 'k1', 'k1',
+    'k2', 'k2',
+  ]);
 });

@@ -164,22 +164,18 @@ export async function getFallbackProviders(activeId) {
   return all.filter((p) => p && p.id !== activeId && p.enabled !== false && p.apiKey);
 }
 
-// ---------------------------------------------------------------- manus key rotation
+// ---------------------------------------------------------------- manus key marks
 
-// Round-robin cursor over the Manus key pool (see lib/rotation.js).
-// Stored as a settings row (manus_key_index); -1 = nothing used yet.
-// The stored value is the LAST used pool index; the next render uses
-// rotateIndex(pool.length, index) = (index + 1) % pool.length.
-export async function getManusKeyIndex() {
-  const raw = await getSetting('manus_key_index');
-  if (raw == null) return -1;
-  const n = parseInt(raw, 10);
-  return Number.isFinite(n) ? n : -1;
+// A Manus key that hit its daily quota (10/10) is marked unusable until
+// the next 00:00 UTC reset (see lib/rotation.js). Marks auto-expire.
+export async function getManusKeyExhausted(providerId) {
+  const raw = await getSetting(`manus_key_exhausted:${providerId}`);
+  const n = raw ? parseInt(raw, 10) : 0;
+  return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-export async function setManusKeyIndex(i) {
-  const n = Math.floor(Number(i));
-  await setSetting('manus_key_index', String(Number.isFinite(n) ? n : -1));
+export async function setManusKeyExhausted(providerId, resetAtSec) {
+  await setSetting(`manus_key_exhausted:${providerId}`, String(Math.max(0, Math.floor(Number(resetAtSec) || 0))));
 }
 
 // Which account created the Manus chat for a job (so regenerating inside

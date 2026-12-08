@@ -125,11 +125,12 @@ test('worker trigger: buildWorkerPayload caps sofaFileIds at 3', () => {
   assert.deepEqual(payload.sofaFileIds, ['s1', 's2', 's3']);
   assert.equal(payload.fallbackProviders.length, 4);
   assert.deepEqual(payload.fallbackProviders[0], {
+    id: 'p1',
+    name: 'Manus 1',
     kind: 'manus',
     baseUrl: 'https://api.manus.ai/v1',
     model: 'manus-1.6-lite',
     apiKey: 'k1',
-    name: 'Manus 1',
   });
 });
 

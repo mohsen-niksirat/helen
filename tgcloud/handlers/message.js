@@ -16,6 +16,7 @@ import {
   setWorkerConfig,
   getUserActiveJob,
   listProviders,
+  getManusKeyExhausted,
   ADMIN_ID,
 } from '../lib/db.js';
 import {
@@ -26,7 +27,7 @@ import {
   planForwardedChannelPost,
 } from '../lib/catalog.js';
 import { validateBaseUrl, validateProvider, maskKey } from '../lib/providers.js';
-import { manusKeyPool, rotationActive } from '../lib/rotation.js';
+import { manusKeyPool, usableKeys, formatTehranClock } from '../lib/rotation.js';
 import { parseSetWorkerArgs } from '../lib/jobs.js';
 import { queueAndDispatchRender } from '../lib/renderDispatch.js';
 import { askSalesAgent } from '../lib/salesAgent.js';
@@ -445,15 +446,27 @@ export async function sendAdminPanel(chatId) {
   const provider = await getActiveProvider();
   const rate = await getExchangeRate();
   const rateText = rate ? `${rate.toLocaleString('en-US')} تومان` : 'تنظیم نشده';
-  const manusPool = provider && provider.kind === 'manus' ? manusKeyPool(await listProviders()) : [];
+  let manusLine = '';
+  if (provider && provider.kind === 'manus') {
+    const pool = manusKeyPool(await listProviders());
+    const nowSec = Math.floor(Date.now() / 1000);
+    const exhausted = {};
+    let exhaustedUntil = '';
+    for (const p of pool) {
+      exhausted[p.id] = await getManusKeyExhausted(p.id);
+      if (exhausted[p.id] > nowSec) exhaustedUntil = formatTehranClock(exhausted[p.id]);
+    }
+    const usable = usableKeys(pool, exhausted, nowSec).length;
+    if (pool.length) {
+      manusLine = `کلیدهای مانوس: ${usable} از ${pool.length} آماده${usable < pool.length ? ` (بقیه تا ساعت ${exhaustedUntil})` : ''}\n`;
+    }
+  }
   await api.sendMessage({
     chat_id: chatId,
     text:
       `پنل ادمین ⚙️\n\n` +
       `ارائه‌دهنده‌ی فعال: ${provider ? `${provider.name} (${provider.model})` : '—'}\n` +
-      (manusPool.length
-        ? `استخر کلید مانوس: ${manusPool.length} کلید${rotationActive(manusPool) ? ' — چرخش فعال ✅' : ' — برای چرخش، حداقل ۲ کلید اضافه کن'}\n`
-        : '') +
+      manusLine +
       `نرخ دلار: ${rateText}`,
     reply_markup: adminKeyboard(provider),
   });

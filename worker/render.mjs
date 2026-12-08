@@ -18,6 +18,7 @@ import {
   isManusQuotaError,
   manusFailoverChain,
   manusTaskHitQuota,
+  nextQuotaResetSec,
 } from '../tgcloud/lib/rotation.js';
 import { makeClient, runJobModule } from './tgcloudRun.mjs';
 
@@ -341,6 +342,27 @@ async function render(provider, sofaImages, roomImage, modelName) {
 // delivery — the photo itself was already sent).
 let _markClient = null;
 
+// Tell the bot that a Manus key hit its daily quota: markManusKey marks it
+// unusable until the next 00:00 UTC reset and notifies the admin once.
+async function markManusKeyExhausted(providerId) {
+  if (!TGCLOUD_TOKEN || !providerId) return false;
+  try {
+    if (!_markClient) _markClient = makeClient(TGCLOUD_TOKEN);
+    const result = await runJobModule(_markClient, 'lib/cron/markManusKey', {
+      providerId,
+      resetAt: nextQuotaResetSec(),
+    });
+    if (!result.ok) {
+      console.warn(`markManusKey(${providerId}) failed: ${result.error?.message || 'unknown'}`);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn(`markManusKey(${providerId}) error: ${err.message}`);
+    return false;
+  }
+}
+
 async function markJob(jobId, status, error) {
   if (!TGCLOUD_TOKEN) {
     console.warn(`[job ${jobId}] TGCLOUD_TOKEN missing — cannot mark ${status}; job will be re-queued as stale.`);
@@ -387,7 +409,8 @@ async function runJob(job, provider) {
       } catch (err) {
         renderErr = err;
         if (!isManusQuotaError(err.message) || i === chain.length - 1) throw err;
-        console.warn(`${tag} key #${i} hit its daily quota — failing over to the next key`);
+        console.warn(`${tag} key #${i} (${chain[i].name || chain[i].id || 'manus'}) hit its daily quota — failing over to the next key`);
+        await markManusKeyExhausted(chain[i].id);
       }
     }
     if (!image && renderErr) throw renderErr;
