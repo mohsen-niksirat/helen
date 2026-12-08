@@ -1,0 +1,112 @@
+// Pure Sales Representative AI Agent (no 'sdk' import — testable with plain node).
+import { mainPriceMillion, installmentMillion, faNumber } from './catalog.js';
+
+export function buildSalesSystemPrompt(catalogModels = [], dollarRate = 0) {
+  const modelLines = (catalogModels || []).map((m) => {
+    const main = mainPriceMillion(m);
+    if (main == null) return `• ${m.nameFa}`;
+    const inst = installmentMillion(m);
+    const usdPart = dollarRate > 0
+      ? `، حدود $${Math.round((main * 1_000_000) / dollarRate).toLocaleString('en-US')}`
+      : '';
+    return `• ${m.nameFa}: ${faNumber(main)} میلیون تومان (قسط ۱۲ ماهه حدود ${faNumber(Math.round(inst))} میلیون${usdPart})`;
+  }).join('\n');
+
+  return (
+    `تو مشاور فروش صمیمی، محترمانه و حرفه‌ای مجموعه «مبل هلن (Helen Mobl)» هستی و به فارسی روان و طبیعی جواب می‌دی.\n\n` +
+    `اطلاعات رسمی مجموعه:\n` +
+    `• شعبه تهران: اتوبان آزادگان، خیابان حشمت، نبش اقاقیای جنوبی — تلفن: 09124203422 و 09120216149\n` +
+    `• شعبه شیراز: زرهی، باغ حوض، نبش کوچه ششم — تلفن: 09178246085\n` +
+    `• خدمات: ۳ سال ضمانت کتبی، ارسال به همه شهرها، شرایط اقساط ۱۲ ماهه\n` +
+    `• مشاور آنلاین: @moble_helen_admin2\n\n` +
+    `مدل‌ها و قیمت‌های موجود:\n${modelLines || '—'}\n\n` +
+    `قوانین پاسخ‌گویی:\n` +
+    `1. پاسخ‌ها کوتاه، گرم و طبیعی باشند (۲ تا ۴ جمله).\n` +
+    `2. اگر کاربر سوال مهمی پرسید که جواب دقیقش را نمی‌دانی (مثل تاریخ دقیق تحویل، موجودی پارچه خاص، تخفیف ویژه یا ابعاد سفارشی)، هرگز حدس نزن و دقیقاً بگو:\n` +
+    `«این مورد رو از مدیریت می‌پرسم و بهتون اطلاع می‌دم؛ می‌تونید با مشاورمون @moble_helen_admin2 هم مستقیم هماهنگ کنید.»\n` +
+    `3. اگر کاربر دنبال دیدن مبل در اتاقش بود، راهنماییش کن اسم مدل رو بفرسته یا از /models انتخاب کنه و بعد عکس اتاقش رو بفرسته.`
+  );
+}
+
+function resolveChatModel(provider) {
+  const m = String(provider?.model || '').trim();
+  if (provider?.kind === 'gemini' && (!m || m.includes('image'))) {
+    return 'gemini-2.5-flash';
+  }
+  return m;
+}
+
+export async function askSalesAgent({
+  provider,
+  question,
+  catalogModels = [],
+  dollarRate = 0,
+  fetchImpl = null,
+  timeoutMs = 7000,
+}) {
+  if (!provider || !question || typeof fetchImpl !== 'function') {
+    return { ok: false };
+  }
+  if (provider.kind !== 'gemini' && provider.kind !== 'openai_compat') {
+    return { ok: false };
+  }
+
+  const systemPrompt = buildSalesSystemPrompt(catalogModels, dollarRate);
+  const base = String(provider.baseUrl || '').trim().replace(/\/$/, '');
+  const apiKey = String(provider.apiKey || '').trim();
+  const chatModel = resolveChatModel(provider);
+  if (!base || !apiKey || !chatModel) return { ok: false };
+
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl && typeof setTimeout === 'function'
+    ? setTimeout(() => ctrl.abort(), timeoutMs)
+    : null;
+
+  try {
+    let reply = '';
+    if (provider.kind === 'gemini') {
+      const url = `${base}/models/${chatModel}:generateContent`;
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: String(question) }] }],
+        }),
+        ...(ctrl ? { signal: ctrl.signal } : {}),
+      });
+      if (!res || res.status < 200 || res.status >= 300) return { ok: false };
+      const data = await res.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      reply = parts.map((p) => p.text || '').join('').trim();
+    } else {
+      const url = `${base}/chat/completions`;
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: chatModel,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: String(question) },
+          ],
+          max_tokens: 300,
+        }),
+        ...(ctrl ? { signal: ctrl.signal } : {}),
+      });
+      if (!res || res.status < 200 || res.status >= 300) return { ok: false };
+      const data = await res.json();
+      reply = String(data?.choices?.[0]?.message?.content || '').trim();
+    }
+
+    if (!reply) return { ok: false };
+    return { ok: true, reply };
+  } catch {
+    return { ok: false };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}

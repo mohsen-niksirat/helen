@@ -6,18 +6,19 @@ const RENDER_TIMEOUT_MS = 150_000;
 function buildRenderPrompt(sofaCount, modelName) {
   if (sofaCount > 0) {
     return (
-      `Edit the room photo by placing the exact sofa set (${modelName}) from the reference image(s) into the room. ` +
-      'If the room already has an old sofa or seating in that area, REPLACE the old sofa with the new one cleanly. ' +
-      "Keep the new sofa's exact shape, design, fabric pattern, and colors unchanged. " +
-      "Scale it realistically to fit the room, use correct perspective, and match the room's lighting and shadows. " +
-      "Preserve the room's walls, floor, ceiling, windows, and background. Photorealistic interior photo."
+      `Generate a new edited photo of the room by placing the exact requested sofa set (${modelName}) from the reference image(s) into the living area. ` +
+      'Carefully remove any people sitting on the old sofa or present in the living area, and remove any existing old sofa or seating from that area so it is cleanly replaced by the requested sofa (or placed naturally on the floor if the space is empty). ' +
+      "Keep the requested sofa's exact shape, design, wood carving, fabric pattern, and colors completely unchanged. " +
+      "Take the room's natural lighting, floor, walls, and camera perspective into account so the sofa has realistic scale, perspective, and shadows. " +
+      "Preserve the room's walls, floor, ceiling, windows, curtains, and background architecture. Photorealistic interior photo."
     );
   }
   return (
-    `Edit the room photo by placing a luxury classic/neoclassical sofa set (${modelName}) into the living room. ` +
-    'If the room already has an old sofa or seating in that area, REPLACE the old sofa with the new luxury sofa set cleanly. ' +
-    "Scale it realistically to fit the room, use correct perspective, and match the room's lighting and shadows. " +
-    "Preserve the room's walls, floor, ceiling, windows, and background. Photorealistic interior photo."
+    `Generate a new edited photo of the living room by placing a luxury classic/neoclassical sofa set (${modelName}) into the living area. ` +
+    'Carefully remove any people sitting on the old sofa or present in the living area, and remove any existing old sofa or seating from that area so it is cleanly replaced by the new luxury sofa set (or placed naturally on the floor if the space is empty). ' +
+    "Keep the sofa set's classic design, proportions, upholstery, and colors cohesive and unchanged. " +
+    "Take the room's natural lighting, floor, walls, and camera perspective into account so the sofa has realistic scale, perspective, and shadows. " +
+    "Preserve the room's walls, floor, ceiling, windows, curtains, and background architecture. Photorealistic interior photo."
   );
 }
 

@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildSalesSystemPrompt, askSalesAgent } from '../tgcloud/lib/salesAgent.js';
+import { uniqueModels } from '../tgcloud/lib/catalog.js';
+
+test('salesAgent: buildSalesSystemPrompt includes branches, warranty, and models', () => {
+  const prompt = buildSalesSystemPrompt(uniqueModels(), 100000);
+  assert.match(prompt, /مبل هلن/);
+  assert.match(prompt, /09124203422/);
+  assert.match(prompt, /09178246085/);
+  assert.match(prompt, /۳ سال ضمانت کتبی/);
+  assert.match(prompt, /اقساط ۱۲ ماهه/);
+  assert.match(prompt, /@moble_helen_admin2/);
+  assert.match(prompt, /ژینو/);
+});
+
+test('salesAgent: askSalesAgent switches gemini image model to gemini-2.5-flash and returns reply', async () => {
+  let seenUrl = '';
+  let seenHeader = '';
+  const fakeFetch = async (url, opts) => {
+    seenUrl = url;
+    seenHeader = opts.headers['x-goog-api-key'];
+    return {
+      status: 200,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: 'سلام! بله، تمام مدل‌ها ۳ سال ضمانت کتبی دارن.' }] } }],
+      }),
+    };
+  };
+
+  const res = await askSalesAgent({
+    provider: {
+      kind: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      model: 'gemini-2.5-flash-image',
+      apiKey: 'AIzaTestKey',
+    },
+    question: 'ضمانت دارید؟',
+    catalogModels: uniqueModels(),
+    dollarRate: 0,
+    fetchImpl: fakeFetch,
+  });
+
+  assert.equal(res.ok, true);
+  assert.match(res.reply, /ضمانت/);
+  assert.match(seenUrl, /\/models\/gemini-2\.5-flash:generateContent$/);
+  assert.equal(seenHeader, 'AIzaTestKey');
+});
+
+test('salesAgent: askSalesAgent supports openai_compat and handles errors/manus gracefully', async () => {
+  const openaiRes = await askSalesAgent({
+    provider: {
+      kind: 'openai_compat',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4o-mini',
+      apiKey: 'sk-test',
+    },
+    question: 'شعبه تهران کجاست؟',
+    fetchImpl: async (url) => {
+      assert.equal(url, 'https://api.openai.com/v1/chat/completions');
+      return {
+        status: 200,
+        json: async () => ({ choices: [{ message: { content: 'شعبه تهران اتوبان آزادگان است.' } }] }),
+      };
+    },
+  });
+  assert.deepEqual(openaiRes, { ok: true, reply: 'شعبه تهران اتوبان آزادگان است.' });
+
+  const manusRes = await askSalesAgent({
+    provider: { kind: 'manus', baseUrl: 'https://api.manus.ai/v1', model: 'manus-1.6-lite', apiKey: 'm' },
+    question: 'سلام',
+    fetchImpl: async () => ({ status: 200 }),
+  });
+  assert.deepEqual(manusRes, { ok: false });
+
+  const errRes = await askSalesAgent({
+    provider: { kind: 'gemini', baseUrl: 'https://example.com', model: 'gemini-2.5-flash', apiKey: 'k' },
+    question: 'سلام',
+    fetchImpl: async () => { throw new Error('timeout'); },
+  });
+  assert.deepEqual(errRes, { ok: false });
+});

@@ -1,4 +1,4 @@
-import { api } from 'sdk';
+import { api, fetch } from 'sdk';
 import {
   getOrCreateUser,
   setUserState,
@@ -27,6 +27,7 @@ import {
 import { validateBaseUrl, validateProvider, maskKey } from '../lib/providers.js';
 import { parseSetWorkerArgs } from '../lib/jobs.js';
 import { queueAndDispatchRender } from '../lib/renderDispatch.js';
+import { askSalesAgent } from '../lib/salesAgent.js';
 import { CHANNEL_USERNAME } from '../lib/constants.js';
 import { TEXTS } from '../lib/texts.js';
 import { formatWelcome, formatModelCard } from '../lib/formatters.js';
@@ -383,10 +384,25 @@ export default async function (message) {
     return;
   }
 
-  // ---- model name / code typed as text
+  // ---- model name / code typed as text, or sales question
   if (text && !text.startsWith('/') && text.length >= 2) {
     const model = findByText(text);
     if (!model) {
+      const provider = await getActiveProvider();
+      if (provider) {
+        const rate = await getExchangeRate();
+        const sales = await askSalesAgent({
+          provider,
+          question: text,
+          catalogModels: uniqueModels(),
+          dollarRate: rate,
+          fetchImpl: fetch,
+        });
+        if (sales.ok && sales.reply) {
+          await api.sendMessage({ chat_id: chat.id, text: sales.reply });
+          return;
+        }
+      }
       await api.sendMessage({ chat_id: chat.id, text: TEXTS.modelNotFound });
       return;
     }
