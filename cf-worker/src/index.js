@@ -297,7 +297,7 @@ function extractManusImageUrl(task) {
 
 async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
   const base = provider.baseUrl.trim().replace(/\/$/, '');
-  const noRetry = { retries: { limit: 0 } };
+  const noRetry = { retries: { limit: 0, delay: '1 second' } };
 
   const taskId = await step.do('manus-create-task', noRetry, async () => {
     const attachments = [
@@ -398,7 +398,7 @@ export class RenderWorkflow extends WorkflowEntrypoint {
     }
 
     let stage = 'download_room';
-    const noRetry = { retries: { limit: 0 } };
+    const noRetry = { retries: { limit: 0, delay: '1 second' } };
 
     try {
       stage = 'download_room';
@@ -429,7 +429,7 @@ export class RenderWorkflow extends WorkflowEntrypoint {
         renderedB64 = await step.do(
           'ai_render',
           {
-            retries: { limit: 0 },
+            retries: { limit: 0, delay: '1 second' },
             timeout: '3 minutes',
           },
           async () => {
@@ -491,25 +491,31 @@ export class RenderWorkflow extends WorkflowEntrypoint {
         ? `${FAILURE_MESSAGE_FA}\n\nجزئیات فنی [${stage}]: ${safeDetail}`
         : FAILURE_MESSAGE_FA;
 
-      try {
-        await step.do('notify_failure', noRetry, async () => {
-          if (statusMessageId) {
-            try {
-              await tgCall(botToken, 'deleteMessage', {
-                chat_id: chatId,
-                message_id: statusMessageId,
-              });
-            } catch {
-              // Non-fatal if status message was already deleted.
-            }
+      const notifyFailure = async () => {
+        if (statusMessageId) {
+          try {
+            await tgCall(botToken, 'deleteMessage', {
+              chat_id: chatId,
+              message_id: statusMessageId,
+            });
+          } catch {
+            // Non-fatal if status message was already deleted.
           }
-          await tgCall(botToken, 'sendMessage', {
-            chat_id: chatId,
-            text: errorText,
-          });
+        }
+        await tgCall(botToken, 'sendMessage', {
+          chat_id: chatId,
+          text: errorText,
         });
+      };
+
+      try {
+        await step.do('notify_failure', noRetry, notifyFailure);
       } catch {
-        // Best-effort notification.
+        try {
+          await notifyFailure();
+        } catch {
+          // Best-effort notification.
+        }
       }
       throw err;
     }
