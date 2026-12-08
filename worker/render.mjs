@@ -155,8 +155,15 @@ function extractManusImageUrl(task) {
   const imgRe = /\.(png|jpe?g|webp)(?:[?#].*)?$/i;
   const inputRe = /^(?:room|sofa\d*)\.(?:jpe?g|png|webp)$/i;
   const outputMsgs = Array.isArray(task?.output) ? task.output : [];
-  const assistantMsgs = (Array.isArray(task?.messages) ? task.messages : []).filter(
-    (m) => String(m?.role || '').toLowerCase() === 'assistant',
+  const msgList = [
+    ...(Array.isArray(task?.messages) ? task.messages : []),
+    ...(Array.isArray(task?.data) ? task.data : []),
+  ];
+  const assistantMsgs = msgList.filter(
+    (m) =>
+      String(m?.role || '').toLowerCase() === 'assistant' ||
+      m?.type === 'assistant_message' ||
+      Boolean(m?.assistant_message),
   );
   const extraFiles = Array.isArray(task?.files) ? task.files : [];
 
@@ -173,7 +180,7 @@ function extractManusImageUrl(task) {
     const names = [node?.fileName, node?.filename, node?.name, urlBase];
     if (names.some((n) => typeof n === 'string' && inputRe.test(n.trim()))) return;
 
-    const mime = String(node?.mimeType || node?.mime_type || '').toLowerCase();
+    const mime = String(node?.mimeType || node?.mime_type || node?.content_type || '').toLowerCase();
     const isImg =
       mime.startsWith('image/') ||
       node?.type === 'image' ||
@@ -210,7 +217,7 @@ function extractManusImageUrl(task) {
       for (const m of matches) considerUrl(node, m, true);
     }
 
-    for (const k of ['content', 'attachments', 'files']) {
+    for (const k of ['content', 'attachments', 'files', 'assistant_message']) {
       if (node[k]) visit(node[k]);
     }
   };
@@ -265,8 +272,25 @@ async function renderWithManus(provider, sofaImages, roomImage, modelName) {
     if (status === 'failed' || status === 'error' || status === 'cancelled') {
       throw new Error(`Manus ${status}`);
     }
-    if (status === 'completed') {
-      const imageUrl = extractManusImageUrl(task);
+    if (status === 'completed' || status === 'succeeded') {
+      let imageUrl = extractManusImageUrl(task);
+      if (!imageUrl) {
+        const v2Base = base.replace(/\/v1$/i, '/v2');
+        const v2Res = await fetch(
+          `${v2Base}/task.listMessages?task_id=${encodeURIComponent(taskId)}&order=desc&limit=10`,
+          {
+            headers: {
+              'x-manus-api-key': provider.apiKey.trim(),
+              API_KEY: provider.apiKey.trim(),
+            },
+            signal: AbortSignal.timeout(30_000),
+          },
+        );
+        if (v2Res.ok) {
+          const v2Data = await v2Res.json().catch(() => null);
+          if (v2Data) imageUrl = extractManusImageUrl(v2Data);
+        }
+      }
       if (!imageUrl) throw new Error('Manus completed without an output image');
       console.log('[manus] selected output URL:', imageUrl);
       const imgRes = await fetch(imageUrl, { signal: AbortSignal.timeout(30_000) });
