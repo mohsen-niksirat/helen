@@ -165,6 +165,20 @@ export async function setExchangeRate(rate) {
   await setSetting('exchange_rate', String(rate));
 }
 
+// ---------------------------------------------------------------- render worker
+
+export async function getWorkerConfig() {
+  const url = await getSetting('worker_url');
+  const secret = await getSetting('worker_secret');
+  if (!url || !secret) return null;
+  return { url, secret };
+}
+
+export async function setWorkerConfig(url, secret) {
+  await setSetting('worker_url', String(url || '').trim());
+  await setSetting('worker_secret', String(secret || '').trim());
+}
+
 // ---------------------------------------------------------------- models seed
 
 let isDbSeeded = false;

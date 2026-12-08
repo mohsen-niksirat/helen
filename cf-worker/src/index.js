@@ -1,0 +1,352 @@
+import { WorkflowEntrypoint } from 'cloudflare:workers';
+
+const TG_API = 'https://api.telegram.org';
+const RENDER_TIMEOUT_MS = 150_000;
+
+const RENDER_PROMPT =
+  'Place the exact sofa from the reference image(s) into the room photo. ' +
+  "Keep the sofa's exact shape, design, fabric pattern and colors unchanged. " +
+  'Scale it realistically to fit the room, use correct perspective, and match ' +
+  "the room's lighting and shadows. Put the sofa on the floor in the free " +
+  "space of the room. Photorealistic interior photo. Do not change the room's " +
+  'walls, floor, or other furniture.';
+
+const FAILURE_MESSAGE_FA =
+  'ساختن تصویر این بار نشد 😔\nیه بار دیگه امتحان کن؛ اگه باز هم نشد، عکس اتاق رو با نور بهتر و زاویه‌ی روبه‌رو دوباره بفرست.';
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+  });
+}
+
+function timingSafeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) {
+    diff |= ab[i] ^ bb[i];
+  }
+  return diff === 0;
+}
+
+function bytesToBase64(bytes) {
+  const chunk = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function resolveModelName(model) {
+  if (typeof model === 'string') return model.trim();
+  if (model && typeof model === 'object') {
+    return String(model.nameFa || model.key || '').trim();
+  }
+  return '';
+}
+
+function validatePayload(body) {
+  if (!body || typeof body !== 'object') return 'invalid JSON payload';
+  if (body.jobId === undefined || body.jobId === null || String(body.jobId).trim() === '') {
+    return 'jobId is required';
+  }
+  if (body.chatId === undefined || body.chatId === null || String(body.chatId).trim() === '') {
+    return 'chatId is required';
+  }
+  if (!resolveModelName(body.model)) {
+    return 'model is required';
+  }
+  if (typeof body.roomFileId !== 'string' || !body.roomFileId.trim()) {
+    return 'roomFileId is required';
+  }
+  if (
+    !Array.isArray(body.sofaFileIds) ||
+    body.sofaFileIds.length === 0 ||
+    body.sofaFileIds.some((id) => typeof id !== 'string' || !id.trim())
+  ) {
+    return 'sofaFileIds must be a non-empty array of strings';
+  }
+  const p = body.provider;
+  if (!p || typeof p !== 'object') return 'provider is required';
+  if (p.kind !== 'gemini' && p.kind !== 'openai_compat') {
+    return 'provider.kind must be gemini or openai_compat';
+  }
+  if (typeof p.baseUrl !== 'string' || !/^https?:\/\/[^\s/$.?#][^\s]*$/i.test(p.baseUrl.trim())) {
+    return 'provider.baseUrl must be a valid http(s) URL';
+  }
+  if (typeof p.model !== 'string' || !p.model.trim()) {
+    return 'provider.model is required';
+  }
+  if (typeof p.apiKey !== 'string' || !p.apiKey.trim()) {
+    return 'provider.apiKey is required';
+  }
+  if (body.caption !== undefined && typeof body.caption !== 'string') {
+    return 'caption must be a string';
+  }
+  if (body.replyMarkup !== undefined && (typeof body.replyMarkup !== 'object' || body.replyMarkup === null)) {
+    return 'replyMarkup must be an object';
+  }
+  return null;
+}
+
+async function tgCall(botToken, method, body, isForm = false) {
+  const url = `${TG_API}/bot${botToken}/${method}`;
+  const res = await fetch(
+    url,
+    isForm
+      ? { method: 'POST', body }
+      : {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!data.ok) {
+    throw new Error(`Telegram ${method} failed: ${data.description || res.status}`);
+  }
+  return data.result;
+}
+
+async function downloadTelegramFileB64(botToken, fileId) {
+  const file = await tgCall(botToken, 'getFile', { file_id: fileId });
+  const res = await fetch(`${TG_API}/file/bot${botToken}/${file.file_path}`);
+  if (!res.ok) {
+    throw new Error(`Telegram file download failed: HTTP ${res.status}`);
+  }
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  return bytesToBase64(bytes);
+}
+
+function buildGeminiBody(sofaB64s, roomB64, modelName) {
+  const parts = [
+    {
+      text:
+        RENDER_PROMPT +
+        `\nSofa model: ${modelName}. ` +
+        'First image is the room, the following images are the sofa reference.',
+    },
+  ];
+  for (const b64 of [roomB64, ...sofaB64s]) {
+    parts.push({ inline_data: { mime_type: 'image/jpeg', data: b64 } });
+  }
+  return {
+    contents: [{ parts }],
+    generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
+  };
+}
+
+function parseGeminiImageB64(data) {
+  const candidates = data?.candidates || [];
+  for (const cand of candidates) {
+    for (const part of cand?.content?.parts || []) {
+      const inline = part.inlineData || part.inline_data;
+      if (inline?.data) return inline.data;
+    }
+  }
+  throw new Error('Gemini returned no image');
+}
+
+function parseOpenAiImageB64(data) {
+  const b64 = data?.data?.[0]?.b64_json;
+  if (!b64) throw new Error('image API returned no image');
+  return b64;
+}
+
+async function renderWithGemini(provider, sofaB64s, roomB64, modelName) {
+  const url = `${provider.baseUrl.trim().replace(/\/$/, '')}/models/${provider.model.trim()}:generateContent`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'x-goog-api-key': provider.apiKey,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(buildGeminiBody(sofaB64s, roomB64, modelName)),
+    signal: AbortSignal.timeout(RENDER_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
+  return parseGeminiImageB64(await res.json());
+}
+
+async function renderWithOpenAiCompat(provider, sofaB64s, roomB64) {
+  const url = `${provider.baseUrl.trim().replace(/\/$/, '')}/images/edits`;
+  const form = new FormData();
+  form.append('image', new Blob([base64ToBytes(roomB64)], { type: 'image/jpeg' }), 'room.jpg');
+  sofaB64s.slice(0, 3).forEach((b64, i) => {
+    form.append('image', new Blob([base64ToBytes(b64)], { type: 'image/jpeg' }), `sofa${i}.jpg`);
+  });
+  form.append('model', provider.model.trim());
+  form.append('prompt', RENDER_PROMPT);
+  form.append('n', '1');
+  form.append('size', '1024x1024');
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${provider.apiKey}` },
+    body: form,
+    signal: AbortSignal.timeout(RENDER_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`image API HTTP ${res.status}`);
+  return parseOpenAiImageB64(await res.json());
+}
+
+export class RenderWorkflow extends WorkflowEntrypoint {
+  async run(event, step) {
+    const {
+      jobId,
+      chatId,
+      model,
+      roomFileId,
+      sofaFileIds,
+      provider,
+      caption,
+      replyMarkup,
+      statusMessageId,
+    } = event.payload;
+
+    const modelName = resolveModelName(model);
+    const botToken = this.env.BOT_TOKEN;
+    if (!botToken) {
+      throw new Error('BOT_TOKEN secret is not configured');
+    }
+
+    try {
+      const { roomB64, sofaB64s } = await step.do('download-photos', async () => {
+        const room = await downloadTelegramFileB64(botToken, roomFileId);
+        const sofas = [];
+        for (const fid of sofaFileIds) {
+          sofas.push(await downloadTelegramFileB64(botToken, fid));
+        }
+        return { roomB64: room, sofaB64s: sofas };
+      });
+
+      const renderedB64 = await step.do(
+        'render-image',
+        {
+          retries: { limit: 2, delay: '2 seconds', backoff: 'constant' },
+          timeout: '3 minutes',
+        },
+        async () => {
+          if (provider.kind === 'gemini') {
+            return await renderWithGemini(provider, sofaB64s, roomB64, modelName);
+          }
+          return await renderWithOpenAiCompat(provider, sofaB64s, roomB64);
+        },
+      );
+
+      await step.do('send-photo', async () => {
+        const imageBytes = base64ToBytes(renderedB64);
+        const form = new FormData();
+        form.append('chat_id', String(chatId));
+        form.append('photo', new Blob([imageBytes], { type: 'image/png' }), 'sofa-in-room.png');
+        form.append('caption', caption || `مدل «${modelName}» توی اتاق شما ✨`);
+        form.append('parse_mode', 'HTML');
+        if (replyMarkup) {
+          form.append('reply_markup', JSON.stringify(replyMarkup));
+        } else {
+          form.append(
+            'reply_markup',
+            JSON.stringify({
+              inline_keyboard: [
+                [{ text: '🔄 دوباره بساز', callback_data: `again:${jobId}` }],
+                [{ text: '🛋 مدل‌های دیگه', callback_data: 'm:models' }],
+              ],
+            }),
+          );
+        }
+        await tgCall(botToken, 'sendPhoto', form, true);
+
+        if (statusMessageId) {
+          try {
+            await tgCall(botToken, 'deleteMessage', {
+              chat_id: chatId,
+              message_id: statusMessageId,
+            });
+          } catch {
+            // Non-fatal if status message was already deleted.
+          }
+        }
+      });
+
+      console.log(`[job ${jobId}] delivered`);
+      return { ok: true, jobId };
+    } catch (err) {
+      console.error(`[job ${jobId}] FAILED: ${err?.message || 'unknown error'}`);
+      try {
+        await step.do('notify-failure', async () => {
+          await tgCall(botToken, 'sendMessage', {
+            chat_id: chatId,
+            text: FAILURE_MESSAGE_FA,
+          });
+        });
+      } catch {
+        // Best-effort notification.
+      }
+      throw err;
+    }
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname !== '/' && url.pathname !== '/render') {
+      return json({ ok: false, error: 'not found' }, 404);
+    }
+    if (request.method !== 'POST') {
+      return json({ ok: false, error: 'method not allowed' }, 405);
+    }
+    if (!env.WORKER_SECRET) {
+      return json({ ok: false, error: 'worker secret not configured' }, 500);
+    }
+
+    const auth = request.headers.get('Authorization') || '';
+    const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+    if (!timingSafeEqual(token, env.WORKER_SECRET)) {
+      return json({ ok: false, error: 'unauthorized' }, 401);
+    }
+
+    let payload;
+    try {
+      payload = await request.json();
+    } catch {
+      return json({ ok: false, error: 'invalid JSON body' }, 400);
+    }
+
+    const validationErr = validatePayload(payload);
+    if (validationErr) {
+      return json({ ok: false, error: validationErr }, 400);
+    }
+
+    const instance = await env.RENDER_WORKFLOW.create({
+      params: {
+        jobId: payload.jobId,
+        chatId: payload.chatId,
+        model: payload.model,
+        roomFileId: payload.roomFileId,
+        sofaFileIds: payload.sofaFileIds,
+        provider: payload.provider,
+        caption: payload.caption,
+        replyMarkup: payload.replyMarkup,
+        statusMessageId: payload.statusMessageId,
+      },
+    });
+
+    return json({ ok: true, id: instance.id }, 202);
+  },
+};

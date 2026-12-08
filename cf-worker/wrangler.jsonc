@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "helen-render-worker",
+  "main": "src/index.js",
+  "compatibility_date": "2025-01-01",
+  "workflows": [
+    {
+      "name": "helen-render-workflow",
+      "binding": "RENDER_WORKFLOW",
+      "class_name": "RenderWorkflow"
+    }
+  ]
+}

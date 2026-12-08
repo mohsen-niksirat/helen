@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildJob, userMayStart, pickClaimable, parseMarkArgs, validFinishStatus,
+  parseSetWorkerArgs, buildWorkerPayload, triggerRenderWorker,
   MAX_PENDING_PER_CLAIM,
 } from '../tgcloud/lib/jobs.js';
 import { isAdminId, ADMIN_ID } from '../tgcloud/lib/constants.js';
@@ -67,4 +68,58 @@ test('jobs: parseMarkArgs is flexible', () => {
   assert.equal(validFinishStatus('done'), true);
   assert.equal(validFinishStatus('failed'), true);
   assert.equal(validFinishStatus('pending'), false);
+});
+
+test('worker trigger: parseSetWorkerArgs parses url and secret', () => {
+  assert.deepEqual(
+    parseSetWorkerArgs('/setworker https://w.example.workers.dev/render my-secret'),
+    { url: 'https://w.example.workers.dev/render', secret: 'my-secret' },
+  );
+  assert.equal(parseSetWorkerArgs('/setworker https://w.example.workers.dev/render'), null);
+  assert.equal(parseSetWorkerArgs('/setworker'), null);
+  assert.equal(parseSetWorkerArgs('/other x y'), null);
+});
+
+test('worker trigger: buildWorkerPayload caps sofaFileIds at 3', () => {
+  const payload = buildWorkerPayload({
+    jobId: 42,
+    chatId: 100,
+    model: { key: 'zhino', nameFa: 'ژینو' },
+    roomFileId: 'room1',
+    sofaFileIds: ['s1', 's2', 's3', 's4'],
+    provider: { kind: 'gemini', baseUrl: 'https://example.com', model: 'm', apiKey: 'k' },
+    caption: 'cap',
+    replyMarkup: { inline_keyboard: [] },
+    statusMessageId: 555,
+  });
+  assert.equal(payload.jobId, 42);
+  assert.equal(payload.statusMessageId, 555);
+  assert.deepEqual(payload.sofaFileIds, ['s1', 's2', 's3']);
+});
+
+test('worker trigger: triggerRenderWorker sends Bearer secret and handles errors safely', async () => {
+  const calls = [];
+  const okFetch = async (url, opts) => {
+    calls.push({ url, opts });
+    return { status: 202 };
+  };
+  const payload = { jobId: 7, chatId: 9 };
+  const res = await triggerRenderWorker(
+    { url: 'https://w.example.workers.dev/render', secret: 'sec-123' },
+    payload,
+    okFetch,
+  );
+  assert.deepEqual(res, { ok: true });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://w.example.workers.dev/render');
+  assert.equal(calls[0].opts.method, 'POST');
+  assert.equal(calls[0].opts.headers.Authorization, 'Bearer sec-123');
+  assert.equal(JSON.parse(calls[0].opts.body).jobId, 7);
+
+  const failRes = await triggerRenderWorker(
+    { url: 'https://w.example.workers.dev/render', secret: 'sec-123' },
+    payload,
+    async () => { throw new Error('network down'); },
+  );
+  assert.equal(failRes.ok, false);
 });

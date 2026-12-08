@@ -90,3 +90,56 @@ export function parseMarkArgs(args) {
 export function validFinishStatus(status) {
   return status === 'done' || status === 'failed';
 }
+
+export function parseSetWorkerArgs(text) {
+  const parts = String(text || '').trim().split(/\s+/);
+  if (parts.length < 3 || parts[0] !== '/setworker') return null;
+  const url = parts[1];
+  const secret = parts.slice(2).join(' ').trim();
+  if (!url || !secret) return null;
+  return { url, secret };
+}
+
+export function buildWorkerPayload({
+  jobId,
+  chatId,
+  model,
+  roomFileId,
+  sofaFileIds,
+  provider,
+  caption,
+  replyMarkup,
+  statusMessageId = null,
+}) {
+  return {
+    jobId,
+    chatId,
+    model,
+    roomFileId,
+    sofaFileIds: [...(sofaFileIds || [])].slice(0, 3),
+    provider,
+    caption,
+    replyMarkup,
+    statusMessageId,
+  };
+}
+
+export async function triggerRenderWorker(workerCfg, payload, fetchImpl = null) {
+  if (!workerCfg || !workerCfg.url || !workerCfg.secret || typeof fetchImpl !== 'function') {
+    return { ok: false, error: 'worker not configured' };
+  }
+  try {
+    const res = await fetchImpl(workerCfg.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${workerCfg.secret}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (res && res.status >= 200 && res.status < 300) return { ok: true };
+    return { ok: false, status: res ? res.status : 0 };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : 'fetch failed' };
+  }
+}

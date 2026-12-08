@@ -1,4 +1,4 @@
-import { api } from 'sdk';
+import { api, fetch } from 'sdk';
 import {
   getOrCreateUser,
   setUserState,
@@ -12,6 +12,8 @@ import {
   getActiveProvider,
   getExchangeRate,
   setExchangeRate,
+  getWorkerConfig,
+  setWorkerConfig,
   createRenderJob,
   getUserActiveJob,
   ADMIN_ID,
@@ -24,13 +26,15 @@ import {
   planForwardedChannelPost,
 } from '../lib/catalog.js';
 import { validateBaseUrl, validateProvider, maskKey } from '../lib/providers.js';
+import { parseSetWorkerArgs, buildWorkerPayload, triggerRenderWorker } from '../lib/jobs.js';
 import { CHANNEL_USERNAME } from '../lib/constants.js';
 import { TEXTS } from '../lib/texts.js';
-import { formatWelcome, formatModelCard } from '../lib/formatters.js';
+import { formatWelcome, formatModelCard, formatRenderCaption } from '../lib/formatters.js';
 import {
   mainMenuKeyboard,
   mainReplyKeyboard,
   modelsListKeyboard,
+  afterRenderKeyboard,
   adminKeyboard,
   cancelOnlyKeyboard,
 } from '../lib/keyboards.js';
@@ -120,6 +124,36 @@ export default async function (message) {
       return;
     }
     await sendAdminPanel(chat.id);
+    return;
+  }
+
+  // ---- /setworker <url> <secret>
+  if (text === '/setworker' || text.startsWith('/setworker ')) {
+    if (from.id !== ADMIN_ID) {
+      await api.sendMessage({ chat_id: chat.id, text: TEXTS.adminDenied });
+      return;
+    }
+    try {
+      await api.deleteMessage({ chat_id: chat.id, message_id: message.message_id });
+    } catch {}
+    const parsed = parseSetWorkerArgs(text);
+    if (!parsed) {
+      await api.sendMessage({
+        chat_id: chat.id,
+        text: 'فرمت دستور اشتباه است.\nمثال: /setworker https://helen-render-worker.example.workers.dev/render SECRET',
+      });
+      return;
+    }
+    const urlErr = validateBaseUrl(parsed.url);
+    if (urlErr) {
+      await api.sendMessage({ chat_id: chat.id, text: `❌ ${urlErr}` });
+      return;
+    }
+    await setWorkerConfig(parsed.url, parsed.secret);
+    await api.sendMessage({
+      chat_id: chat.id,
+      text: `✅ آدرس و کلید ورکر ذخیره شد.\nURL: ${parsed.url}`,
+    });
     return;
   }
 
@@ -306,7 +340,11 @@ export default async function (message) {
       return;
     }
     const roomFileId = message.photo[message.photo.length - 1].file_id;
-    const statusMsg = await api.sendMessage({ chat_id: chat.id, text: TEXTS.renderQueued });
+    const workerCfg = await getWorkerConfig();
+    const statusMsg = await api.sendMessage({
+      chat_id: chat.id,
+      text: workerCfg ? TEXTS.renderQueuedFast : TEXTS.renderQueued,
+    });
     const job = await createRenderJob({
       userTgId: from.id,
       chatId: chat.id,
@@ -318,6 +356,28 @@ export default async function (message) {
     });
     await setUserState(from.id, 'idle');
     await clearSession(from.id);
+    if (workerCfg && provider) {
+      try {
+        const rate = await getExchangeRate();
+        const payload = buildWorkerPayload({
+          jobId: job && job.id,
+          chatId: chat.id,
+          model: { key: model.key, nameFa: model.nameFa },
+          roomFileId,
+          sofaFileIds: session.sofaFileIds || [],
+          provider,
+          caption: formatRenderCaption(model, rate),
+          replyMarkup: afterRenderKeyboard(job && job.id, model.key),
+          statusMessageId: statusMsg && statusMsg.message_id ? statusMsg.message_id : null,
+        });
+        const res = await triggerRenderWorker(workerCfg, payload, fetch);
+        if (!res.ok) {
+          console.error(`Worker trigger failed for job ${job && job.id}`);
+        }
+      } catch {
+        console.error(`Worker trigger error for job ${job && job.id}`);
+      }
+    }
     console.log(`Render job ${job && job.id} queued for model ${model.key}`);
     return;
   }
