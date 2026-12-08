@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PRESETS, maskKey, validateBaseUrl, validateProvider, providerSummary,
+  PRESETS, createProviderDraft, maskKey, validateBaseUrl, validateProvider, providerSummary,
   buildGeminiBody, buildOpenAiFields, testProvider,
 } from '../tgcloud/lib/providers.js';
 
@@ -12,6 +12,9 @@ test('providers: preset defaults', () => {
   assert.equal(PRESETS.openai.baseUrl, 'https://api.openai.com/v1');
   assert.equal(PRESETS.openai.model, 'gpt-image-1');
   assert.equal(PRESETS.openrouter.baseUrl, 'https://openrouter.ai/api/v1');
+  assert.equal(PRESETS.manus.kind, 'manus');
+  assert.equal(PRESETS.manus.baseUrl, 'https://api.manus.ai/v1');
+  assert.equal(PRESETS.manus.model, 'manus-1.6-lite');
   assert.equal(PRESETS.custom.baseUrl, ''); // custom needs all three fields
 });
 
@@ -109,4 +112,40 @@ test('providers: Gemini -> keep_base -> keep_model -> key works even without glo
   } finally {
     globalThis.URL = origURL;
   }
+});
+
+test('providers: manus preset validation and testProvider with API_KEY header', async () => {
+  const cfg = {
+    kind: 'manus',
+    baseUrl: PRESETS.manus.baseUrl,
+    model: PRESETS.manus.model,
+    apiKey: 'manus-key-1234',
+  };
+  assert.equal(validateProvider(cfg), null);
+
+  let seenUrl = '';
+  let seenHeaders = null;
+  const okFetch = async (url, opts) => {
+    seenUrl = url;
+    seenHeaders = opts.headers;
+    return { status: 200 };
+  };
+  const res = await testProvider(cfg, okFetch);
+  assert.deepEqual(res, { ok: true, msg: 'اتصال برقرار شد ✅' });
+  assert.equal(seenUrl, 'https://api.manus.ai/v1/tasks?limit=1');
+  assert.equal(seenHeaders.API_KEY, 'manus-key-1234');
+
+  const badRes = await testProvider(cfg, async () => ({ status: 401 }));
+  assert.equal(badRes.ok, false);
+});
+
+test('providers: multiple keys for the same provider get unique ids within 64-byte callback_data', () => {
+  const g1 = createProviderDraft('gemini', 'aaaa');
+  const g2 = createProviderDraft('gemini', 'bbbb');
+  const m1 = createProviderDraft('manus', 'cccc');
+  const m2 = createProviderDraft('manus', 'dddd');
+  assert.notEqual(g1.id, g2.id);
+  assert.notEqual(m1.id, m2.id);
+  assert.ok(Buffer.byteLength(`admin_use:${g1.id}`, 'utf8') <= 64);
+  assert.ok(Buffer.byteLength(`admin_del:${m2.id}`, 'utf8') <= 64);
 });

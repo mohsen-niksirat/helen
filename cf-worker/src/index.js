@@ -83,8 +83,8 @@ function validatePayload(body) {
   }
   const p = body.provider;
   if (!p || typeof p !== 'object') return 'provider is required';
-  if (p.kind !== 'gemini' && p.kind !== 'openai_compat') {
-    return 'provider.kind must be gemini or openai_compat';
+  if (p.kind !== 'gemini' && p.kind !== 'openai_compat' && p.kind !== 'manus') {
+    return 'provider.kind must be gemini, openai_compat, or manus';
   }
   if (typeof p.baseUrl !== 'string' || !/^https?:\/\/[^\s/$.?#][^\s]*$/i.test(p.baseUrl.trim())) {
     return 'provider.baseUrl must be a valid http(s) URL';
@@ -249,6 +249,128 @@ async function renderWithOpenAiCompat(provider, sofaB64s, roomB64) {
   return parseOpenAiImageB64(await res.json());
 }
 
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp)(?:[?#].*)?$/i;
+
+function isImageCandidate(item, url) {
+  const mime = String(item?.mimeType || item?.mime_type || '').toLowerCase();
+  if (mime.startsWith('image/')) return true;
+  if (item?.type === 'image') return true;
+  const name = String(item?.fileName || item?.filename || '');
+  return IMAGE_EXT_RE.test(url) || IMAGE_EXT_RE.test(name);
+}
+
+function extractManusImageUrl(task) {
+  const roots = [
+    ...(Array.isArray(task?.output) ? task.output : []),
+    ...(Array.isArray(task?.messages) ? task.messages : []),
+    ...(Array.isArray(task?.files) ? task.files : []),
+  ];
+  let fallbackUrl = '';
+  const visit = (node) => {
+    if (!node || typeof node !== 'object') return '';
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const found = visit(item);
+        if (found) return found;
+      }
+      return '';
+    }
+    const url = node.fileUrl || node.file_url || node.url;
+    if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+      if (isImageCandidate(node, url)) return url;
+      if (!fallbackUrl && (node.type === 'output_file' || node.fileUrl || node.file_url)) {
+        fallbackUrl = url;
+      }
+    }
+    for (const key of ['content', 'attachments', 'files']) {
+      if (node[key]) {
+        const found = visit(node[key]);
+        if (found) return found;
+      }
+    }
+    return '';
+  };
+  return visit(roots) || fallbackUrl;
+}
+
+async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
+  const base = provider.baseUrl.trim().replace(/\/$/, '');
+  const noRetry = { retries: { limit: 0 } };
+
+  const taskId = await step.do('manus-create-task', noRetry, async () => {
+    const attachments = [
+      { filename: 'room.jpg', fileData: `data:image/jpeg;base64,${roomB64}` },
+      ...sofaB64s.slice(0, 3).map((b64, i) => ({
+        filename: `sofa${i}.jpg`,
+        fileData: `data:image/jpeg;base64,${b64}`,
+      })),
+    ];
+    const prompt =
+      RENDER_PROMPT +
+      `\nSofa model: ${modelName}. First attached image (room.jpg) is the room; ` +
+      'the following image(s) are the sofa reference. Return the rendered photorealistic image as an output file.';
+
+    const res = await fetch(`${base}/tasks`, {
+      method: 'POST',
+      headers: {
+        API_KEY: provider.apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        prompt,
+        agentProfile: (provider.model && provider.model.trim()) || 'manus-1.6-lite',
+        attachments,
+      }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) {
+      const snippet = await readErrorSnippet(res);
+      throw new Error(snippet ? `Manus HTTP ${res.status}: ${snippet}` : `Manus HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    const id = data?.task_id || data?.id || data?.data?.task_id || data?.data?.id;
+    if (!id) throw new Error('Manus did not return a task_id');
+    return String(id);
+  });
+
+  for (let i = 0; i < 24; i++) {
+    await step.sleep(`manus-wait-${i}`, '5 seconds');
+    const poll = await step.do(`manus-poll-${i}`, noRetry, async () => {
+      const res = await fetch(`${base}/tasks/${encodeURIComponent(taskId)}`, {
+        headers: { API_KEY: provider.apiKey },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!res.ok) {
+        const snippet = await readErrorSnippet(res);
+        throw new Error(snippet ? `Manus poll HTTP ${res.status}: ${snippet}` : `Manus poll HTTP ${res.status}`);
+      }
+      const task = await res.json();
+      const status = String(task?.status || '').toLowerCase();
+      if (status === 'failed' || status === 'error' || status === 'cancelled') {
+        const reason = task?.error || task?.message || 'task failed';
+        throw new Error(`Manus ${status}: ${reason}`);
+      }
+      if (status === 'completed') {
+        const imageUrl = extractManusImageUrl(task);
+        if (!imageUrl) throw new Error('Manus completed without an output image');
+        const imgRes = await fetch(imageUrl, { signal: AbortSignal.timeout(30_000) });
+        if (!imgRes.ok) {
+          throw new Error(`Manus image download HTTP ${imgRes.status}`);
+        }
+        const mimeType = (imgRes.headers.get('content-type') || 'image/png').split(';')[0].trim();
+        const bytes = new Uint8Array(await imgRes.arrayBuffer());
+        return { done: true, b64: bytesToBase64(bytes), mimeType };
+      }
+      return { done: false };
+    });
+    if (poll.done) {
+      return { b64: poll.b64, mimeType: poll.mimeType };
+    }
+  }
+
+  throw new Error('Manus task timed out after 120s');
+}
+
 export class RenderWorkflow extends WorkflowEntrypoint {
   async run(event, step) {
     const {
@@ -289,26 +411,35 @@ export class RenderWorkflow extends WorkflowEntrypoint {
       });
 
       stage = 'ai_render';
-      const renderedB64 = await step.do(
-        'ai_render',
-        {
-          retries: { limit: 0 },
-          timeout: '3 minutes',
-        },
-        async () => {
-          if (provider.kind === 'gemini') {
-            return await renderWithGemini(provider, sofaB64s, roomB64, modelName);
-          }
-          return await renderWithOpenAiCompat(provider, sofaB64s, roomB64);
-        },
-      );
+      let renderedB64;
+      let renderedMime = 'image/png';
+      if (provider.kind === 'manus') {
+        const res = await renderWithManus(provider, roomB64, sofaB64s, modelName, step);
+        renderedB64 = res.b64;
+        renderedMime = res.mimeType || 'image/png';
+      } else {
+        renderedB64 = await step.do(
+          'ai_render',
+          {
+            retries: { limit: 0 },
+            timeout: '3 minutes',
+          },
+          async () => {
+            if (provider.kind === 'gemini') {
+              return await renderWithGemini(provider, sofaB64s, roomB64, modelName);
+            }
+            return await renderWithOpenAiCompat(provider, sofaB64s, roomB64);
+          },
+        );
+      }
 
       stage = 'send_photo';
       await step.do('send_photo', noRetry, async () => {
         const imageBytes = base64ToBytes(renderedB64);
+        const ext = renderedMime === 'image/jpeg' ? 'jpg' : 'png';
         const form = new FormData();
         form.append('chat_id', String(chatId));
-        form.append('photo', new Blob([imageBytes], { type: 'image/png' }), 'sofa-in-room.png');
+        form.append('photo', new Blob([imageBytes], { type: renderedMime }), `sofa-in-room.${ext}`);
         form.append('caption', caption || `مدل «${modelName}» توی اتاق شما ✨`);
         form.append('parse_mode', 'HTML');
         if (replyMarkup) {

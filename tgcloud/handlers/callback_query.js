@@ -11,6 +11,7 @@ import {
   getActiveProvider,
   setActiveProvider,
   saveProvider,
+  removeProvider,
   getExchangeRate,
   createRenderJob,
   getUserActiveJob,
@@ -19,7 +20,7 @@ import {
   ADMIN_ID,
 } from '../lib/db.js';
 import { uniqueModels } from '../lib/catalog.js';
-import { PRESETS, validateProvider, testProvider, providerSummary } from '../lib/providers.js';
+import { PRESETS, createProviderDraft, maskKey, validateProvider, testProvider, providerSummary } from '../lib/providers.js';
 import { TEXTS } from '../lib/texts.js';
 import { formatWelcome, formatModelCard, formatContact } from '../lib/formatters.js';
 import {
@@ -152,16 +153,8 @@ export default async function (query) {
   if (data.startsWith('preset:')) {
     const presetId = data.split(':')[1];
     const preset = PRESETS[presetId];
-    if (!preset) return;
-    const draft = {
-      id: `${presetId}-${Date.now()}`,
-      preset: presetId,
-      name: preset.name,
-      kind: preset.kind,
-      baseUrl: preset.baseUrl,
-      model: preset.model,
-      apiKey: '',
-    };
+    const draft = createProviderDraft(presetId);
+    if (!preset || !draft) return;
     await setProviderDraft(from.id, draft);
     await setUserState(from.id, 'admin_provider_base');
     if (presetId === 'custom') {
@@ -264,10 +257,11 @@ export default async function (query) {
       return;
     }
     const lines = providers.map(
-      (p) => `• ${p.name} — ${p.model} — ${p.apiKey ? '****' + String(p.apiKey).slice(-4) : '(خالی)'}${p.id === activeId ? ' ✅ فعال' : ''}`,
+      (p) => `• ${p.name} — ${p.model} — ${maskKey(p.apiKey)}${p.id === activeId ? ' ✅ فعال' : ''}`,
     );
     const rows = providers.map((p) => [
-      { text: `${p.id === activeId ? '✅ ' : ''}${p.name}`, callback_data: `admin_use:${p.id}` },
+      { text: `${p.id === activeId ? '✅ ' : ''}${p.name} (${maskKey(p.apiKey)})`, callback_data: `admin_use:${p.id}` },
+      { text: '🗑 حذف', callback_data: `admin_del:${p.id}` },
     ]);
     rows.push([{ text: '⬅️ بازگشت', callback_data: 'm:admin' }]);
     await edit('ارائه‌دهنده‌ها:\n' + lines.join('\n'), { inline_keyboard: rows });
@@ -280,6 +274,12 @@ export default async function (query) {
       ok ? 'ارائه‌دهنده فعال شد ✅' : 'پیدا نشد.',
       adminKeyboard(await getActiveProvider()),
     );
+    return;
+  }
+
+  if (data.startsWith('admin_del:')) {
+    await removeProvider(data.split(':')[1]);
+    await edit('ارائه‌دهنده حذف شد 🗑', adminKeyboard(await getActiveProvider()));
     return;
   }
 

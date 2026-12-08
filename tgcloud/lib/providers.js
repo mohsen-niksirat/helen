@@ -25,6 +25,13 @@ export const PRESETS = {
     model: 'google/gemini-2.5-flash-image',
     hint: 'فقط کلید OpenRouter لازم است؛ مدل را می‌توان عوض کرد.',
   },
+  manus: {
+    name: 'Manus',
+    kind: 'manus',
+    baseUrl: 'https://api.manus.ai/v1',
+    model: 'manus-1.6-lite',
+    hint: 'فقط کلید API مانوس (مدل رایگان lite) لازم است.',
+  },
   custom: {
     name: 'کاستوم',
     kind: 'openai_compat',
@@ -61,10 +68,26 @@ export function validateBaseUrl(baseUrl) {
   return null;
 }
 
+export function createProviderDraft(presetId, suffix = Math.random().toString(36).slice(2, 6)) {
+  const preset = PRESETS[presetId];
+  if (!preset) return null;
+  return {
+    id: `${presetId}-${Date.now()}-${suffix}`,
+    preset: presetId,
+    name: preset.name,
+    kind: preset.kind,
+    baseUrl: preset.baseUrl,
+    model: preset.model,
+    apiKey: '',
+  };
+}
+
 // Returns a Persian error string, or null when valid.
 export function validateProvider(cfg) {
   if (!cfg) return 'ارائه‌دهنده‌ای انتخاب نشده.';
-  if (cfg.kind !== 'gemini' && cfg.kind !== 'openai_compat') return 'نوع ارائه‌دهنده نامعتبر است.';
+  if (cfg.kind !== 'gemini' && cfg.kind !== 'openai_compat' && cfg.kind !== 'manus') {
+    return 'نوع ارائه‌دهنده نامعتبر است.';
+  }
   const urlErr = validateBaseUrl(cfg.baseUrl);
   if (urlErr) return urlErr;
   if (!String(cfg.model || '').trim()) return 'نام مدل خالی است.';
@@ -124,10 +147,13 @@ export async function testProvider(
     ? setTimeout(() => ctrl.abort(), timeoutMs)
     : null;
   try {
-    const url = `${String(cfg.baseUrl).trim().replace(/\/$/, '')}/models`;
+    const base = String(cfg.baseUrl).trim().replace(/\/$/, '');
+    const url = cfg.kind === 'manus' ? `${base}/tasks?limit=1` : `${base}/models`;
     const headers = cfg.kind === 'gemini'
       ? { 'x-goog-api-key': cfg.apiKey }
-      : { Authorization: `Bearer ${cfg.apiKey}` };
+      : cfg.kind === 'manus'
+        ? { API_KEY: cfg.apiKey }
+        : { Authorization: `Bearer ${cfg.apiKey}` };
     const opts = ctrl ? { headers, signal: ctrl.signal } : { headers };
     const res = await fetchImpl(url, opts);
     if (res.status >= 200 && res.status < 300) return { ok: true, msg: 'اتصال برقرار شد ✅' };
