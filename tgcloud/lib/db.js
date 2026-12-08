@@ -3,7 +3,7 @@ import { eq, and, desc, sql } from 'sdk/db';
 import { users, models, settings, renderJobs, requestLogs } from '../schema.js';
 import { SEED_MODELS } from './seed_data.js';
 import { ADMIN_ID } from './constants.js';
-import { uniqueModels } from './catalog.js';
+import { uniqueModels, claimMediaGroupWith } from './catalog.js';
 import { isJobActive, ACTIVE_JOB_TTL_SEC, nowSec } from './jobs.js';
 
 export { ADMIN_ID };
@@ -92,6 +92,11 @@ export async function setSession(tgId, session) {
 
 export async function clearSession(tgId) {
   await setSetting(`session:${tgId}`, null);
+}
+
+// Atomic media_group_id lock so concurrent album updates only reply once.
+export async function claimMediaGroup(tgId, mediaGroupId) {
+  return claimMediaGroupWith((sqlStr, params) => db.run(sqlStr, params), tgId, mediaGroupId);
 }
 
 // Admin's in-progress provider form.

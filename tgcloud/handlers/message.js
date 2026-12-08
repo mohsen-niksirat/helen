@@ -6,6 +6,7 @@ import {
   getSession,
   setSession,
   clearSession,
+  claimMediaGroup,
   getProviderDraft,
   setProviderDraft,
   clearProviderDraft,
@@ -285,12 +286,31 @@ export default async function (message) {
     (message.forward_origin && message.forward_origin.chat && message.forward_origin.chat.username) ||
     '';
   if (fwdMid && fwdChannel.toLowerCase() === CHANNEL_USERNAME) {
-    const session = await getSession(from.id);
     const hasPhoto = !!(message.photo && message.photo.length);
-    const fileId = hasPhoto ? message.photo[message.photo.length - 1].file_id : null;
-    const model = hasPhoto ? findByMessageId(fwdMid) : null;
-    const plan = planForwardedChannelPost(session, { mediaGroupId, hasPhoto, fileId, model });
+    if (!hasPhoto) return;
 
+    const fileId = message.photo[message.photo.length - 1].file_id;
+    const model = findByMessageId(fwdMid);
+    const wonLock = mediaGroupId ? await claimMediaGroup(from.id, mediaGroupId) : true;
+    const session = await getSession(from.id);
+
+    if (!wonLock) {
+      if (model) {
+        const baseIds = !session.modelKey || session.modelKey === model.key ? session.sofaFileIds : [];
+        const merged = mergeSofaFileIds(baseIds, [fileId]);
+        if (merged.length > (baseIds || []).length) {
+          await setSession(from.id, {
+            ...session,
+            modelKey: model.key,
+            sofaFileIds: merged,
+            lastMediaGroupId: mediaGroupId,
+          });
+        }
+      }
+      return;
+    }
+
+    const plan = planForwardedChannelPost(session, { mediaGroupId, hasPhoto, fileId, model });
     if (plan.action === 'ignore') return;
     if (plan.action === 'append') {
       await setSession(from.id, plan.session);
@@ -307,9 +327,8 @@ export default async function (message) {
   if (fwdMid) {
     // Forwarded from somewhere else — not the shop channel.
     if (mediaGroupId) {
-      const session = await getSession(from.id);
-      if (session.lastMediaGroupId === mediaGroupId) return;
-      await setSession(from.id, { ...session, lastMediaGroupId: mediaGroupId });
+      const wonLock = await claimMediaGroup(from.id, mediaGroupId);
+      if (!wonLock) return;
     }
     await api.sendMessage({ chat_id: chat.id, text: TEXTS.forwardUnknown });
     return;

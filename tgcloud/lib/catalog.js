@@ -143,3 +143,15 @@ export function planForwardedChannelPost(session, { mediaGroupId, hasPhoto, file
     session: { modelKey: model.key, sofaFileIds: merged, roomFileId: null, lastMediaGroupId: mgid },
   };
 }
+
+// Atomic media-group claim using INSERT OR IGNORE on `settings(key, value)`.
+// `exec` is `(sql, params) => db.run(sql, params)`. Returns true only for the winner.
+export async function claimMediaGroupWith(exec, tgId, mediaGroupId) {
+  if (!mediaGroupId) return true;
+  const res = await exec(
+    'INSERT OR IGNORE INTO settings (key, value) VALUES (:k, :v)',
+    { ':k': `mg:${tgId}:${mediaGroupId}`, ':v': String(Math.floor(Date.now() / 1000)) },
+  );
+  if (res && typeof res.changes === 'number') return res.changes === 1;
+  return true;
+}

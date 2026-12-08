@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   uniqueModels, findByMessageId, findByText,
   mainPriceMillion, installmentMillion, priceBlock,
-  mergeSofaFileIds, planForwardedChannelPost,
+  mergeSofaFileIds, planForwardedChannelPost, claimMediaGroupWith,
 } from '../tgcloud/lib/catalog.js';
 import { BY_MESSAGE_ID } from '../tgcloud/lib/seed_data.js';
 
@@ -111,4 +111,24 @@ test('catalog: forwarding a 7-item album (6 photos + 1 video) sends only 1 confi
 
 test('catalog: mergeSofaFileIds deduplicates and caps at 3', () => {
   assert.deepEqual(mergeSofaFileIds(['a', 'b'], ['b', 'c', 'd']), ['a', 'b', 'c']);
+});
+
+test('catalog: claimMediaGroupWith grants atomic lock to exactly 1 of 5 concurrent updates', async () => {
+  const seenKeys = new Set();
+  const mockExec = async (sql, params) => {
+    assert.match(sql, /^INSERT OR IGNORE INTO settings/);
+    const k = params[':k'];
+    if (seenKeys.has(k)) return { changes: 0 };
+    seenKeys.add(k);
+    return { changes: 1 };
+  };
+
+  const results = await Promise.all(
+    [1, 2, 3, 4, 5].map(() => claimMediaGroupWith(mockExec, 65807806, 'mg-concurrent-1')),
+  );
+  assert.equal(results.filter(Boolean).length, 1);
+  assert.equal(results.filter((r) => !r).length, 4);
+
+  // Graceful fallback when db.run mock omits `changes`
+  assert.equal(await claimMediaGroupWith(async () => ({}), 65807806, 'mg-2'), true);
 });
