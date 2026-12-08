@@ -75,11 +75,11 @@ function validatePayload(body) {
     return 'roomFileId is required';
   }
   if (
-    !Array.isArray(body.sofaFileIds) ||
-    body.sofaFileIds.length === 0 ||
-    body.sofaFileIds.some((id) => typeof id !== 'string' || !id.trim())
+    body.sofaFileIds !== undefined &&
+    (!Array.isArray(body.sofaFileIds) ||
+      body.sofaFileIds.some((id) => typeof id !== 'string' || !id.trim()))
   ) {
-    return 'sofaFileIds must be a non-empty array of strings';
+    return 'sofaFileIds must be an array of non-empty strings';
   }
   const p = body.provider;
   if (!p || typeof p !== 'object') return 'provider is required';
@@ -142,7 +142,9 @@ function buildGeminiBody(sofaB64s, roomB64, modelName) {
       text:
         RENDER_PROMPT +
         `\nSofa model: ${modelName}. ` +
-        'First image is the room, the following images are the sofa reference.',
+        (sofaB64s.length > 0
+          ? 'First image is the room, the following images are the sofa reference.'
+          : 'The image is the room.'),
     },
   ];
   for (const b64 of [roomB64, ...sofaB64s]) {
@@ -307,8 +309,11 @@ async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
     ];
     const prompt =
       RENDER_PROMPT +
-      `\nSofa model: ${modelName}. First attached image (room.jpg) is the room; ` +
-      'the following image(s) are the sofa reference. Return the rendered photorealistic image as an output file.';
+      `\nSofa model: ${modelName}. ` +
+      (sofaB64s.length > 0
+        ? 'First attached image (room.jpg) is the room; the following image(s) are the sofa reference. '
+        : 'Attached image (room.jpg) is the room. ') +
+      'Return the rendered photorealistic image as an output file.';
 
     const res = await fetch(`${base}/tasks`, {
       method: 'POST',
@@ -402,13 +407,16 @@ export class RenderWorkflow extends WorkflowEntrypoint {
       });
 
       stage = 'download_sofa';
-      const sofaB64s = await step.do('download_sofa', noRetry, async () => {
-        const sofas = [];
-        for (const fid of sofaFileIds) {
-          sofas.push(await downloadTelegramFileB64(botToken, fid));
-        }
-        return sofas;
-      });
+      const sofaIds = Array.isArray(sofaFileIds) ? sofaFileIds : [];
+      const sofaB64s = sofaIds.length
+        ? await step.do('download_sofa', noRetry, async () => {
+            const sofas = [];
+            for (const fid of sofaIds) {
+              sofas.push(await downloadTelegramFileB64(botToken, fid));
+            }
+            return sofas;
+          })
+        : [];
 
       stage = 'ai_render';
       let renderedB64;
@@ -546,7 +554,7 @@ export default {
         chatId: payload.chatId,
         model: payload.model,
         roomFileId: payload.roomFileId,
-        sofaFileIds: payload.sofaFileIds,
+        sofaFileIds: Array.isArray(payload.sofaFileIds) ? payload.sofaFileIds : [],
         provider: payload.provider,
         caption: payload.caption,
         replyMarkup: payload.replyMarkup,
