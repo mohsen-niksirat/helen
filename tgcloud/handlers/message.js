@@ -1,4 +1,4 @@
-import { api, fetch } from 'sdk';
+import { api } from 'sdk';
 import {
   getOrCreateUser,
   setUserState,
@@ -12,10 +12,7 @@ import {
   getActiveProvider,
   getExchangeRate,
   setExchangeRate,
-  getWorkerConfig,
   setWorkerConfig,
-  createRenderJob,
-  updateJob,
   getUserActiveJob,
   ADMIN_ID,
 } from '../lib/db.js';
@@ -27,21 +24,15 @@ import {
   planForwardedChannelPost,
 } from '../lib/catalog.js';
 import { validateBaseUrl, validateProvider, maskKey } from '../lib/providers.js';
-import {
-  parseSetWorkerArgs,
-  buildWorkerPayload,
-  triggerRenderWorker,
-  sanitizeErrorText,
-  formatWorkerTriggerError,
-} from '../lib/jobs.js';
+import { parseSetWorkerArgs } from '../lib/jobs.js';
+import { queueAndDispatchRender } from '../lib/renderDispatch.js';
 import { CHANNEL_USERNAME } from '../lib/constants.js';
 import { TEXTS } from '../lib/texts.js';
-import { formatWelcome, formatModelCard, formatRenderCaption } from '../lib/formatters.js';
+import { formatWelcome, formatModelCard } from '../lib/formatters.js';
 import {
   mainMenuKeyboard,
   mainReplyKeyboard,
   modelsListKeyboard,
-  afterRenderKeyboard,
   adminKeyboard,
   cancelOnlyKeyboard,
 } from '../lib/keyboards.js';
@@ -347,76 +338,17 @@ export default async function (message) {
       return;
     }
     const roomFileId = message.photo[message.photo.length - 1].file_id;
-    const workerCfg = await getWorkerConfig();
-    const statusMsg = await api.sendMessage({
-      chat_id: chat.id,
-      text: workerCfg ? TEXTS.renderQueuedFast : TEXTS.renderQueued,
-    });
-    const job = await createRenderJob({
+    const job = await queueAndDispatchRender({
       userTgId: from.id,
       chatId: chat.id,
-      modelKey: model.key,
-      modelName: model.nameFa,
+      model,
       sofaFileIds: session.sofaFileIds || [],
       roomFileId,
-      statusMessageId: statusMsg && statusMsg.message_id ? statusMsg.message_id : null,
+      provider,
+      isAdmin: from.id === ADMIN_ID,
     });
     await setUserState(from.id, 'idle');
     await clearSession(from.id);
-    if (workerCfg && provider) {
-      const isOwnerAdmin = from.id === ADMIN_ID;
-      const statusMsgId = statusMsg && statusMsg.message_id ? statusMsg.message_id : null;
-      let failError = null;
-      try {
-        const rate = await getExchangeRate();
-        const payload = buildWorkerPayload({
-          jobId: job && job.id,
-          chatId: chat.id,
-          model: { key: model.key, nameFa: model.nameFa },
-          roomFileId,
-          sofaFileIds: session.sofaFileIds || [],
-          provider,
-          caption: formatRenderCaption(model, rate),
-          replyMarkup: afterRenderKeyboard(job && job.id, model.key),
-          statusMessageId: statusMsgId,
-          isAdmin: isOwnerAdmin,
-        });
-        const res = await triggerRenderWorker(workerCfg, payload, fetch);
-        if (res.ok && job && job.id) {
-          await updateJob(job.id, { status: 'dispatched' });
-        } else if (!res.ok) {
-          failError = sanitizeErrorText(
-            res.error || `HTTP ${res.status || 0}`,
-            [workerCfg.secret, provider.apiKey],
-          );
-        }
-      } catch (err) {
-        failError = sanitizeErrorText(
-          err && err.message ? err.message : 'worker trigger exception',
-          [workerCfg.secret, provider.apiKey],
-        );
-      }
-      if (failError) {
-        console.error(`Worker trigger failed for job ${job && job.id}: ${failError}`);
-        if (job && job.id) {
-          await updateJob(job.id, { status: 'failed', error: failError });
-        }
-        const errText = formatWorkerTriggerError(TEXTS.renderFailed, failError, isOwnerAdmin);
-        if (statusMsgId) {
-          try {
-            await api.editMessageText({
-              chat_id: chat.id,
-              message_id: statusMsgId,
-              text: errText,
-            });
-          } catch {
-            await api.sendMessage({ chat_id: chat.id, text: errText });
-          }
-        } else {
-          await api.sendMessage({ chat_id: chat.id, text: errText });
-        }
-      }
-    }
     console.log(`Render job ${job && job.id} queued for model ${model.key}`);
     return;
   }

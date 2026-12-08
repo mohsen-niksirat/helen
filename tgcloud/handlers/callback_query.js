@@ -13,7 +13,6 @@ import {
   saveProvider,
   removeProvider,
   getExchangeRate,
-  createRenderJob,
   getUserActiveJob,
   getJobById,
   listRecentLogs,
@@ -21,6 +20,7 @@ import {
 } from '../lib/db.js';
 import { uniqueModels } from '../lib/catalog.js';
 import { PRESETS, createProviderDraft, maskKey, validateProvider, testProvider, providerSummary } from '../lib/providers.js';
+import { queueAndDispatchRender } from '../lib/renderDispatch.js';
 import { TEXTS } from '../lib/texts.js';
 import { formatWelcome, formatModelCard, formatContact } from '../lib/formatters.js';
 import {
@@ -111,15 +111,18 @@ export default async function (query) {
       await api.sendMessage({ chat_id: chatId, text: TEXTS.noProvider });
       return;
     }
-    const statusMsg = await api.sendMessage({ chat_id: chatId, text: TEXTS.renderQueued });
-    await createRenderJob({
+    const model = uniqueModels().find((m) => m.key === old.modelKey) || {
+      key: old.modelKey,
+      nameFa: old.modelName || old.modelKey,
+    };
+    await queueAndDispatchRender({
       userTgId: from.id,
       chatId,
-      modelKey: old.modelKey,
-      modelName: old.modelName,
+      model,
       sofaFileIds: old.sofaFileIds || [],
       roomFileId: old.roomFileId,
-      statusMessageId: statusMsg && statusMsg.message_id ? statusMsg.message_id : null,
+      provider,
+      isAdmin: from.id === ADMIN_ID,
     });
     return;
   }

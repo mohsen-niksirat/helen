@@ -167,12 +167,6 @@ function parseGeminiImageB64(data) {
   throw new Error('Gemini returned no image');
 }
 
-function parseOpenAiImageB64(data) {
-  const b64 = data?.data?.[0]?.b64_json;
-  if (!b64) throw new Error('image API returned no image');
-  return b64;
-}
-
 function sanitizeErrorMessage(msg, secrets = []) {
   let out = String(msg || 'unknown error');
   for (const s of secrets) {
@@ -185,7 +179,7 @@ function sanitizeErrorMessage(msg, secrets = []) {
     .replace(/sk-(?:proj-|or-v1-)?[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
     .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
     .replace(/bot\d+:[A-Za-z0-9_-]{10,}/g, 'bot[REDACTED]')
-    .replace(/x-goog-api-key[:=]\s*\S+/gi, 'x-goog-api-key=[REDACTED]')
+    .replace(/(?:x-goog-api-key|api_key)[:=]\s*\S+/gi, '[REDACTED_HEADER]')
     .replace(/\s+/g, ' ')
     .trim();
   return out.length > 200 ? `${out.slice(0, 197)}...` : out;
@@ -213,7 +207,7 @@ async function renderWithGemini(provider, sofaB64s, roomB64, modelName) {
   const res = await fetch(url, {
     method: 'POST',
     headers: {
-      'x-goog-api-key': provider.apiKey,
+      'x-goog-api-key': provider.apiKey.trim(),
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(buildGeminiBody(sofaB64s, roomB64, modelName)),
@@ -226,7 +220,73 @@ async function renderWithGemini(provider, sofaB64s, roomB64, modelName) {
   return parseGeminiImageB64(await res.json());
 }
 
-async function renderWithOpenAiCompat(provider, sofaB64s, roomB64) {
+function extractDataUriB64(url) {
+  if (typeof url !== 'string') return '';
+  const m = url.match(/^data:image\/[a-z0-9.+-]+;base64,(.+)$/i);
+  return m ? m[1] : '';
+}
+
+function parseOpenRouterImageB64(data) {
+  const msg = data?.choices?.[0]?.message;
+  for (const img of msg?.images || []) {
+    const url = img?.image_url?.url || img?.url;
+    const b64 = extractDataUriB64(url);
+    if (b64) return b64;
+  }
+  if (Array.isArray(msg?.content)) {
+    for (const part of msg.content) {
+      const b64 =
+        extractDataUriB64(part?.image_url?.url) ||
+        part?.inline_data?.data ||
+        part?.inlineData?.data;
+      if (b64) return b64;
+    }
+  }
+  throw new Error('OpenRouter returned no image');
+}
+
+async function renderWithOpenRouter(provider, sofaB64s, roomB64, modelName) {
+  const url = `${provider.baseUrl.trim().replace(/\/$/, '')}/chat/completions`;
+  const promptText =
+    RENDER_PROMPT +
+    `\nSofa model: ${modelName}. ` +
+    (sofaB64s.length > 0
+      ? 'First image is the room, the following images are the sofa reference.'
+      : 'The image is the room.');
+
+  const content = [
+    { type: 'text', text: promptText },
+    { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${roomB64}` } },
+    ...sofaB64s.slice(0, 3).map((b64) => ({
+      type: 'image_url',
+      image_url: { url: `data:image/jpeg;base64,${b64}` },
+    })),
+  ];
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${provider.apiKey.trim()}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: provider.model.trim(),
+      modalities: ['image', 'text'],
+      messages: [{ role: 'user', content }],
+    }),
+    signal: AbortSignal.timeout(RENDER_TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    const snippet = await readErrorSnippet(res);
+    throw new Error(snippet ? `OpenRouter HTTP ${res.status}: ${snippet}` : `OpenRouter HTTP ${res.status}`);
+  }
+  return parseOpenRouterImageB64(await res.json());
+}
+
+async function renderWithOpenAiCompat(provider, sofaB64s, roomB64, modelName) {
+  if (/openrouter\.ai/i.test(provider.baseUrl)) {
+    return await renderWithOpenRouter(provider, sofaB64s, roomB64, modelName);
+  }
   const url = `${provider.baseUrl.trim().replace(/\/$/, '')}/images/edits`;
   const form = new FormData();
   form.append('image', new Blob([base64ToBytes(roomB64)], { type: 'image/jpeg' }), 'room.jpg');
@@ -240,7 +300,7 @@ async function renderWithOpenAiCompat(provider, sofaB64s, roomB64) {
 
   const res = await fetch(url, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${provider.apiKey}` },
+    headers: { Authorization: `Bearer ${provider.apiKey.trim()}` },
     body: form,
     signal: AbortSignal.timeout(RENDER_TIMEOUT_MS),
   });
@@ -248,7 +308,17 @@ async function renderWithOpenAiCompat(provider, sofaB64s, roomB64) {
     const snippet = await readErrorSnippet(res);
     throw new Error(snippet ? `image API HTTP ${res.status}: ${snippet}` : `image API HTTP ${res.status}`);
   }
-  return parseOpenAiImageB64(await res.json());
+  const data = await res.json();
+  if (data?.data?.[0]?.b64_json) {
+    return data.data[0].b64_json;
+  }
+  const imgUrl = data?.data?.[0]?.url;
+  if (typeof imgUrl === 'string' && /^https?:\/\//i.test(imgUrl)) {
+    const imgRes = await fetch(imgUrl, { signal: AbortSignal.timeout(30_000) });
+    if (!imgRes.ok) throw new Error(`image URL download HTTP ${imgRes.status}`);
+    return bytesToBase64(new Uint8Array(await imgRes.arrayBuffer()));
+  }
+  throw new Error('image API returned no image');
 }
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp)(?:[?#].*)?$/i;
@@ -436,7 +506,7 @@ export class RenderWorkflow extends WorkflowEntrypoint {
             if (provider.kind === 'gemini') {
               return await renderWithGemini(provider, sofaB64s, roomB64, modelName);
             }
-            return await renderWithOpenAiCompat(provider, sofaB64s, roomB64);
+            return await renderWithOpenAiCompat(provider, sofaB64s, roomB64, modelName);
           },
         );
       }
