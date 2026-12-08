@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildJob, userMayStart, pickClaimable, parseMarkArgs, validFinishStatus,
+  buildJob, isJobActive, userMayStart, pickClaimable, parseMarkArgs, validFinishStatus,
   parseSetWorkerArgs, buildWorkerPayload, triggerRenderWorker,
-  MAX_PENDING_PER_CLAIM,
+  MAX_PENDING_PER_CLAIM, ACTIVE_JOB_TTL_SEC,
 } from '../tgcloud/lib/jobs.js';
 import { isAdminId, ADMIN_ID } from '../tgcloud/lib/constants.js';
 
@@ -24,12 +24,27 @@ test('jobs: buildJob caps sofa photos at 3 and starts pending', () => {
   assert.equal(job.attempts, 0);
 });
 
-test('jobs: one active job per user', () => {
-  assert.equal(userMayStart([]), true);
-  assert.equal(userMayStart([{ status: 'done' }]), true);
-  assert.equal(userMayStart([{ status: 'pending' }]), false);
-  assert.equal(userMayStart([{ status: 'processing' }]), false);
-  assert.equal(userMayStart([{ status: 'failed' }]), true);
+test('jobs: one active job per user (expires stale >120s and ignores dispatched)', () => {
+  const now = 1_700_000_000;
+  assert.equal(userMayStart([], now), true);
+  assert.equal(userMayStart([{ status: 'done', createdAt: now }], now), true);
+  assert.equal(userMayStart([{ status: 'dispatched', createdAt: now }], now), true);
+  assert.equal(userMayStart([{ status: 'pending', createdAt: now - 30 }], now), false);
+  assert.equal(userMayStart([{ status: 'processing', updatedAt: now - 60 }], now), false);
+  assert.equal(userMayStart([{ status: 'failed', createdAt: now }], now), true);
+  // Stale pending/processing older than ACTIVE_JOB_TTL_SEC (120s) no longer blocks
+  assert.equal(
+    isJobActive({ status: 'pending', createdAt: now - ACTIVE_JOB_TTL_SEC - 1 }, now),
+    false,
+  );
+  assert.equal(
+    userMayStart([{ status: 'pending', createdAt: now - ACTIVE_JOB_TTL_SEC - 1 }], now),
+    true,
+  );
+  assert.equal(
+    userMayStart([{ status: 'processing', updatedAt: now - ACTIVE_JOB_TTL_SEC - 1 }], now),
+    true,
+  );
 });
 
 test('jobs: claim takes pending jobs, one per user, max 5', () => {

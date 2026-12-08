@@ -9,6 +9,7 @@
 
 export const MAX_ATTEMPTS = 3;
 export const STALE_PROCESSING_MS = 10 * 60 * 1000; // 10 minutes
+export const ACTIVE_JOB_TTL_SEC = 120; // 2 minutes
 export const MAX_PENDING_PER_CLAIM = 5;
 
 export function nowSec() {
@@ -32,9 +33,18 @@ export function buildJob({ userTgId, chatId, modelKey, modelName, sofaFileIds, r
   };
 }
 
-// Is this user allowed to start a new render? (no pending/processing job)
-export function userMayStart(jobsForUser) {
-  return !jobsForUser.some((j) => j.status === 'pending' || j.status === 'processing');
+// Is a job still actively blocking new renders? (pending/processing within TTL)
+export function isJobActive(job, nowSecVal = nowSec(), ttlSec = ACTIVE_JOB_TTL_SEC) {
+  if (!job) return false;
+  if (job.status !== 'pending' && job.status !== 'processing') return false;
+  const ts = job.updatedAt || job.createdAt || 0;
+  if (ts > 0 && nowSecVal - ts > ttlSec) return false;
+  return true;
+}
+
+// Is this user allowed to start a new render? (no active pending/processing job)
+export function userMayStart(jobsForUser, nowSecVal = nowSec()) {
+  return !jobsForUser.some((j) => isJobActive(j, nowSecVal));
 }
 
 // Claim step (runs inside the listPending cron job):

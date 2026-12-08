@@ -4,6 +4,7 @@ import { users, models, settings, renderJobs, requestLogs } from '../schema.js';
 import { SEED_MODELS } from './seed_data.js';
 import { ADMIN_ID } from './constants.js';
 import { uniqueModels } from './catalog.js';
+import { isJobActive, ACTIVE_JOB_TTL_SEC, nowSec } from './jobs.js';
 
 export { ADMIN_ID };
 
@@ -233,7 +234,16 @@ export async function getUserActiveJob(tgId) {
     .from(renderJobs)
     .where(and(eq(renderJobs.userTgId, tgId), sql`status IN ('pending','processing')`))
     .all();
-  return rows[0] || null;
+  const now = nowSec();
+  const active = [];
+  for (const row of rows) {
+    if (isJobActive(row, now, ACTIVE_JOB_TTL_SEC)) {
+      active.push(row);
+    } else {
+      await updateJob(row.id, { status: 'failed', error: 'expired: stale active job' });
+    }
+  }
+  return active[0] || null;
 }
 
 export async function getJobById(id) {

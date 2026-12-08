@@ -15,6 +15,7 @@ import {
   getWorkerConfig,
   setWorkerConfig,
   createRenderJob,
+  updateJob,
   getUserActiveJob,
   ADMIN_ID,
 } from '../lib/db.js';
@@ -371,7 +372,9 @@ export default async function (message) {
           statusMessageId: statusMsg && statusMsg.message_id ? statusMsg.message_id : null,
         });
         const res = await triggerRenderWorker(workerCfg, payload, fetch);
-        if (!res.ok) {
+        if (res.ok && job && job.id) {
+          await updateJob(job.id, { status: 'dispatched' });
+        } else if (!res.ok) {
           console.error(`Worker trigger failed for job ${job && job.id}`);
         }
       } catch {
