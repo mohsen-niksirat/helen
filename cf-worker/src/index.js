@@ -477,11 +477,12 @@ async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
     return String(id);
   });
 
-  for (let i = 0; i < 24; i++) {
+  let completedWaitCount = 0;
+  for (let i = 0; i < 29; i++) {
     await step.sleep(`manus-wait-${i}`, '5 seconds');
     const poll = await step.do(`manus-poll-${i}`, noRetry, async () => {
       const res = await fetch(`${base}/tasks/${encodeURIComponent(taskId)}`, {
-        headers: { API_KEY: provider.apiKey },
+        headers: { API_KEY: provider.apiKey.trim() },
         signal: AbortSignal.timeout(30_000),
       });
       if (!res.ok) {
@@ -494,10 +495,10 @@ async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
         const reason = task?.error || task?.message || 'task failed';
         throw new Error(`Manus ${status}: ${reason}`);
       }
-      if (status === 'completed') {
+      if (status === 'completed' || status === 'succeeded') {
         const imageUrl = extractManusImageUrl(task);
         if (!imageUrl) {
-          throw new Error(`Manus completed without an output image (outputTypes: ${summarizeManusOutput(task)})`);
+          return { done: false, completedEmpty: true, summary: summarizeManusOutput(task) };
         }
         console.log('[manus] selected output URL:', imageUrl);
         const imgRes = await fetch(imageUrl, { signal: AbortSignal.timeout(30_000) });
@@ -512,6 +513,12 @@ async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
     });
     if (poll.done) {
       return { b64: poll.b64, mimeType: poll.mimeType };
+    }
+    if (poll.completedEmpty) {
+      completedWaitCount++;
+      if (completedWaitCount > 5) {
+        throw new Error(`Manus completed without an output image (outputTypes: ${poll.summary})`);
+      }
     }
   }
 
@@ -647,6 +654,13 @@ export class RenderWorkflow extends WorkflowEntrypoint {
         await tgCall(botToken, 'sendMessage', {
           chat_id: chatId,
           text: errorText,
+          ...(jobId
+            ? {
+                reply_markup: {
+                  inline_keyboard: [[{ text: '🔄 دوباره بساز', callback_data: `again:${jobId}` }]],
+                },
+              }
+            : {}),
         });
       };
 
