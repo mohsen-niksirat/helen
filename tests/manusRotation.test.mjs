@@ -3,7 +3,16 @@
 // added (admin-only) and every NEW Manus chat uses the next key round-robin.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { manusKeyPool, rotationActive, rotateIndex, poolAt } from '../tgcloud/lib/rotation.js';
+import {
+  manusKeyPool,
+  rotationActive,
+  rotateIndex,
+  poolAt,
+  isManusQuotaText,
+  isManusQuotaError,
+  manusTaskHitQuota,
+  manusFailoverChain,
+} from '../tgcloud/lib/rotation.js';
 
 test('manus pool: keeps only enabled manus providers with a key, oldest first', () => {
   const providers = [
@@ -88,4 +97,46 @@ test('a batch of jobs gets consecutive distinct keys and the cursor lands on the
   assert.deepEqual(run(2), ['k3', 'k1']);
   assert.deepEqual(run(1), ['k2']);
   assert.deepEqual(run(5), ['k3', 'k1', 'k2', 'k3', 'k1']); // wraps inside a batch
+});
+
+test('quota detection: the real Manus refusal text is recognized', () => {
+  const real =
+    "I couldn’t generate the edited image because today’s free image-generation limit has been reached (10/10). The limit resets at 2026-12-09 00:00 UTC; please ask me to retry after the reset or once your quota is restored.";
+  assert.equal(isManusQuotaText(real), true);
+  assert.equal(isManusQuotaText('The edit is rendering now.'), false);
+  assert.equal(isManusQuotaError('Manus quota: daily image generation limit reached for this account'), true);
+  assert.equal(isManusQuotaError('Manus HTTP 429: rate limited'), false);
+});
+
+test('quota detection: scans v2 task.listMessages payload shape', () => {
+  const v2 = {
+    has_more: false,
+    messages: [
+      { type: 'status_update', status_update: { brief: 'Manus finished working' } },
+      {
+        type: 'assistant_message',
+        assistant_message: {
+          content: 'I couldn’t generate the edited image because today’s free image-generation limit has been reached (10/10).',
+          delivery_kind: 'result',
+        },
+      },
+      { type: 'assistant_message', assistant_message: { content: 'The edit is rendering now.' } },
+    ],
+  };
+  assert.equal(manusTaskHitQuota(v2), true);
+  assert.equal(manusTaskHitQuota({ messages: [{ assistant_message: { content: 'done, image attached' } }] }), false);
+  assert.equal(manusTaskHitQuota(null), false);
+});
+
+test('failover chain: assigned key first, dedup by key, manus-only', () => {
+  const primary = { id: 'a', kind: 'manus', apiKey: 'key-a' };
+  const pool = [
+    { id: 'gem', kind: 'gemini', apiKey: 'AIza123' },
+    { id: 'b', kind: 'manus', apiKey: 'key-b' },
+    { id: 'dup', kind: 'manus', apiKey: 'key-a' },
+    { id: 'nokey', kind: 'manus', apiKey: '  ' },
+    { id: 'c', kind: 'manus', apiKey: 'key-c' },
+  ];
+  const chain = manusFailoverChain(primary, pool);
+  assert.deepEqual(chain.map((p) => p.id), ['a', 'b', 'c']);
 });

@@ -14,6 +14,11 @@
 // No secrets are ever printed to logs.
 import { readFileSync } from 'node:fs';
 import { buildGeminiBody, buildOpenAiFields, RENDER_PROMPT } from '../tgcloud/lib/providers.js';
+import {
+  isManusQuotaError,
+  manusFailoverChain,
+  manusTaskHitQuota,
+} from '../tgcloud/lib/rotation.js';
 import { makeClient, runJobModule } from './tgcloudRun.mjs';
 
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
@@ -274,6 +279,7 @@ async function renderWithManus(provider, sofaImages, roomImage, modelName) {
     }
     if (status === 'completed' || status === 'succeeded') {
       let imageUrl = extractManusImageUrl(task);
+      let v2Data = null;
       if (!imageUrl) {
         const v2Base = base.replace(/\/v1$/i, '/v2');
         const v2Res = await fetch(
@@ -287,11 +293,19 @@ async function renderWithManus(provider, sofaImages, roomImage, modelName) {
           },
         );
         if (v2Res.ok) {
-          const v2Data = await v2Res.json().catch(() => null);
+          v2Data = await v2Res.json().catch(() => null);
           if (v2Data) imageUrl = extractManusImageUrl(v2Data);
         }
       }
-      if (!imageUrl) throw new Error('Manus completed without an output image');
+      if (!imageUrl) {
+        // "Completed" without an image usually means the account's daily
+        // free image quota (10/10) is exhausted — classify it so the
+        // failover loop can move to the next key.
+        if (manusTaskHitQuota(task) || manusTaskHitQuota(v2Data)) {
+          throw new Error('Manus quota: daily image generation limit reached for this account');
+        }
+        throw new Error('Manus completed without an output image');
+      }
       console.log('[manus] selected output URL:', imageUrl);
       const imgRes = await fetch(imageUrl, { signal: AbortSignal.timeout(30_000) });
       if (!imgRes.ok) throw new Error(`Manus image download HTTP ${imgRes.status}`);
@@ -358,8 +372,25 @@ async function runJob(job, provider) {
     const sofa = [];
     for (const fid of job.sofaFileIds || []) sofa.push(await downloadPhoto(fid));
 
-    console.log(`${tag} rendering with ${provider.kind}/${provider.model}…`);
-    const image = await render(provider, sofa, room, job.modelName || job.modelKey);
+    // Manus quota failover: the assigned key first, then the rest of the
+    // pool (job.manusPool from listPending). A quota-exhausted key moves
+    // the render to the next account.
+    const chain = manusFailoverChain(provider, job.manusPool);
+    let image = null;
+    let renderErr = null;
+    for (let i = 0; i < chain.length; i++) {
+      try {
+        console.log(`${tag} rendering with ${chain[i].kind}/${chain[i].model} (key #${i})…`);
+        image = await render(chain[i], sofa, room, job.modelName || job.modelKey);
+        renderErr = null;
+        break;
+      } catch (err) {
+        renderErr = err;
+        if (!isManusQuotaError(err.message) || i === chain.length - 1) throw err;
+        console.warn(`${tag} key #${i} hit its daily quota — failing over to the next key`);
+      }
+    }
+    if (!image && renderErr) throw renderErr;
 
     const form = new FormData();
     form.append('chat_id', String(job.chatId));
@@ -387,10 +418,10 @@ async function runJob(job, provider) {
   } catch (err) {
     console.error(`${tag} FAILED: ${err.message}`);
     try {
-      await tg('sendMessage', {
-        chat_id: job.chatId,
-        text: 'ساختن تصویر این بار نشد 😔\nیه بار دیگه امتحان کن؛ اگه باز هم نشد، عکس اتاق رو با نور بهتر و زاویه‌ی روبه‌رو دوباره بفرست.',
-      });
+      const userText = isManusQuotaError(err.message)
+        ? 'ظرفیت رایگان امروزِ همه‌ی حساب‌های مانوس پر شده (هر حساب ۱۰ رندر در روز) 🕐\nسهمیه هر شب ساعت ۳:۳۰ بامداد به وقت ایران شارژ می‌شود؛ بعد از آن دوباره امتحان کن.'
+        : 'ساختن تصویر این بار نشد 😔\nیه بار دیگه امتحان کن؛ اگه باز هم نشد، عکس اتاق رو با نور بهتر و زاویه‌ی روبه‌رو دوباره بفرست.';
+      await tg('sendMessage', { chat_id: job.chatId, text: userText });
     } catch {}
     await markJob(job.jobId, 'failed', err.message);
   }

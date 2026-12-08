@@ -60,12 +60,25 @@ export default async function (args, tick) {
       ? { kind: p.kind, baseUrl: p.baseUrl, model: p.model, apiKey: p.apiKey }
       : null;
   };
+  // Quota failover chain per job: the keys AFTER the assigned one, in
+  // rotation order (max 4, like fallbackProviders). The worker moves to
+  // the next key when Manus reports the account's daily quota is gone.
+  const toJobFailover = (i) => {
+    if (keyStart == null || manusPool.length < 2) return null;
+    const rest = [];
+    for (let k = 1; k < manusPool.length && rest.length < 4; k++) {
+      const p = poolAt(manusPool, keyStart + i + k);
+      if (p) rest.push({ kind: p.kind, baseUrl: p.baseUrl, model: p.model, apiKey: p.apiKey });
+    }
+    return rest;
+  };
   const rate = await getExchangeRate();
   const models = uniqueModels();
   return {
     jobs: claim.map((j, i) => {
       const model = models.find((m) => m.key === j.modelKey);
       const jobProvider = toJobProvider(i);
+      const jobFailover = toJobFailover(i);
       return {
         jobId: j.id,
         userTgId: j.userTgId,
@@ -78,6 +91,7 @@ export default async function (args, tick) {
         attempts: j.attempts,
         caption: model ? formatRenderCaption(model, rate) : `مدل «${j.modelName}» توی اتاق شما ✨`,
         ...(jobProvider ? { provider: jobProvider } : {}),
+        ...(jobFailover && jobFailover.length ? { manusPool: jobFailover } : {}),
       };
     }),
     provider: provider

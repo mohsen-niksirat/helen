@@ -1,4 +1,9 @@
 import { WorkflowEntrypoint } from 'cloudflare:workers';
+import {
+  isManusQuotaError,
+  manusFailoverChain,
+  manusTaskHitQuota,
+} from '../../tgcloud/lib/rotation.js';
 
 const TG_API = 'https://api.telegram.org';
 const RENDER_TIMEOUT_MS = 150_000;
@@ -444,63 +449,77 @@ function summarizeManusOutput(task) {
   return tags.length ? tags.join(' ').slice(0, 180) : `keys:${Object.keys(task || {}).slice(0, 6).join(',')}`;
 }
 
-async function renderWithManus(provider, roomB64, sofaB64s, modelName, step, existingTaskId = null, onTaskCreated = null) {
+async function renderWithManus(provider, roomB64, sofaB64s, modelName, step, existingTaskId = null, onTaskCreated = null, attempt = 0) {
   const base = provider.baseUrl.trim().replace(/\/$/, '');
   const noRetry = { retries: { limit: 0, delay: '1 second' } };
   const isContinue = typeof existingTaskId === 'string' && existingTaskId.trim().length > 0;
 
-  const taskId = await step.do('manus-create-task', noRetry, async () => {
-    const prompt = isContinue
-      ? 'Please regenerate a better photorealistic version of the edited room with the same sofa model and attach the final image as an output file.\n' +
-        'IMPORTANT: You MUST generate and attach the final edited room image as an output image file (e.g. result.png). Do not reply with text only.'
-      : buildRenderPrompt(sofaB64s.length, modelName) +
-        (sofaB64s.length > 0
-          ? ' First attached image (room.jpg) is the room; the following image(s) are the sofa reference. '
-          : ' Attached image (room.jpg) is the room. ') +
-        'Return the rendered photorealistic image as an output file.' +
-        '\nIMPORTANT: You MUST generate and attach the final edited room image as an output image file (e.g. result.png). Do not reply with text only.';
+  const createTask = (withContinue) =>
+    step.do(withContinue ? 'manus-continue-task' : `manus-create-task-${attempt}`, noRetry, async () => {
+      const prompt = withContinue
+        ? 'Please regenerate a better photorealistic version of the edited room with the same sofa model and attach the final image as an output file.\n' +
+          'IMPORTANT: You MUST generate and attach the final edited room image as an output image file (e.g. result.png). Do not reply with text only.'
+        : buildRenderPrompt(sofaB64s.length, modelName) +
+          (sofaB64s.length > 0
+            ? ' First attached image (room.jpg) is the room; the following image(s) are the sofa reference. '
+            : ' Attached image (room.jpg) is the room. ') +
+          'Return the rendered photorealistic image as an output file.' +
+          '\nIMPORTANT: You MUST generate and attach the final edited room image as an output image file (e.g. result.png). Do not reply with text only.';
 
-    const body = {
-      prompt,
-      agentProfile: (provider.model && provider.model.trim()) || 'manus-1.6-lite',
-    };
-    if (isContinue) {
-      body.taskId = existingTaskId.trim();
-    } else {
-      body.attachments = [
-        { filename: 'room.jpg', fileData: `data:image/jpeg;base64,${roomB64}` },
-        ...sofaB64s.slice(0, 3).map((b64, i) => ({
-          filename: `sofa${i}.jpg`,
-          fileData: `data:image/jpeg;base64,${b64}`,
-        })),
-      ];
-    }
+      const body = {
+        prompt,
+        agentProfile: (provider.model && provider.model.trim()) || 'manus-1.6-lite',
+      };
+      if (withContinue) {
+        body.taskId = existingTaskId.trim();
+      } else {
+        body.attachments = [
+          { filename: 'room.jpg', fileData: `data:image/jpeg;base64,${roomB64}` },
+          ...sofaB64s.slice(0, 3).map((b64, i) => ({
+            filename: `sofa${i}.jpg`,
+            fileData: `data:image/jpeg;base64,${b64}`,
+          })),
+        ];
+      }
 
-    const res = await fetch(`${base}/tasks`, {
-      method: 'POST',
-      headers: {
-        API_KEY: provider.apiKey.trim(),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
+      const res = await fetch(`${base}/tasks`, {
+        method: 'POST',
+        headers: {
+          API_KEY: provider.apiKey.trim(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!res.ok) {
+        const snippet = await readErrorSnippet(res);
+        throw new Error(snippet ? `Manus HTTP ${res.status}: ${snippet}` : `Manus HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      const id = data?.task_id || data?.id || data?.data?.task_id || data?.data?.id;
+      if (!id) throw new Error('Manus did not return a task_id');
+      return String(id);
     });
-    if (!res.ok) {
-      const snippet = await readErrorSnippet(res);
-      throw new Error(snippet ? `Manus HTTP ${res.status}: ${snippet}` : `Manus HTTP ${res.status}`);
+
+  // Continuing an existing chat requires the SAME account that created it
+  // (key rotation may have moved on) — if the continuation is rejected,
+  // fall back to opening a fresh chat with the current key.
+  let taskId = null;
+  if (isContinue) {
+    try {
+      taskId = await createTask(true);
+    } catch (err) {
+      console.warn(`[manus] continue of task ${existingTaskId} failed (${err.message}) — creating a new chat`);
     }
-    const data = await res.json();
-    const id = data?.task_id || data?.id || data?.data?.task_id || data?.data?.id;
-    if (!id) throw new Error('Manus did not return a task_id');
-    return String(id);
-  });
+  }
+  if (!taskId) taskId = await createTask(false);
 
   if (typeof onTaskCreated === 'function') onTaskCreated(taskId);
 
   let completedWaitCount = 0;
   for (let i = 0; i < 29; i++) {
-    await step.sleep(`manus-wait-${i}`, '5 seconds');
-    const poll = await step.do(`manus-poll-${i}`, noRetry, async () => {
+    await step.sleep(`manus-wait-${attempt}-${i}`, '5 seconds');
+    const poll = await step.do(`manus-poll-${attempt}-${i}`, noRetry, async () => {
       const res = await fetch(`${base}/tasks/${encodeURIComponent(taskId)}`, {
         headers: { API_KEY: provider.apiKey.trim() },
         signal: AbortSignal.timeout(30_000),
@@ -517,6 +536,7 @@ async function renderWithManus(provider, roomB64, sofaB64s, modelName, step, exi
       }
       if (status === 'completed' || status === 'succeeded') {
         let imageUrl = extractManusImageUrl(task);
+        let v2Data = null;
         if (!imageUrl) {
           const v2Base = base.replace(/\/v1$/i, '/v2');
           const v2Res = await fetch(
@@ -530,11 +550,17 @@ async function renderWithManus(provider, roomB64, sofaB64s, modelName, step, exi
             },
           );
           if (v2Res.ok) {
-            const v2Data = await v2Res.json().catch(() => null);
+            v2Data = await v2Res.json().catch(() => null);
             if (v2Data) imageUrl = extractManusImageUrl(v2Data);
           }
         }
         if (!imageUrl) {
+          // A "completed" task can still have no image: the account's
+          // daily free image quota (10/10) was exhausted. Detect it so
+          // the failover loop can move to the next key.
+          if (manusTaskHitQuota(task) || manusTaskHitQuota(v2Data)) {
+            throw new Error('Manus quota: daily image generation limit reached for this account');
+          }
           return { done: false, completedEmpty: true, summary: summarizeManusOutput(task) };
         }
         console.log('[manus] selected output URL:', imageUrl);
@@ -638,20 +664,39 @@ export class RenderWorkflow extends WorkflowEntrypoint {
       let renderedB64;
       let renderedMime = 'image/png';
       if (provider.kind === 'manus') {
-        const res = await renderWithManus(
+        // Manus daily quota (10 renders/account) — when a key is exhausted,
+        // fail over to the next Manus key from the pool.
+        const chain = manusFailoverChain(
           provider,
-          roomB64,
-          sofaB64s,
-          modelName,
-          step,
-          lastManusTaskId,
-          (id) => {
-            lastManusTaskId = id;
-          },
+          (Array.isArray(event.payload.fallbackProviders) ? event.payload.fallbackProviders : []),
         );
-        renderedB64 = res.b64;
-        renderedMime = res.mimeType || 'image/png';
-        if (res.taskId) lastManusTaskId = res.taskId;
+        let lastErr = null;
+        for (let i = 0; i < chain.length; i++) {
+          try {
+            const res = await renderWithManus(
+              chain[i],
+              roomB64,
+              sofaB64s,
+              modelName,
+              step,
+              lastManusTaskId,
+              (id) => {
+                lastManusTaskId = id;
+              },
+              i,
+            );
+            renderedB64 = res.b64;
+            renderedMime = res.mimeType || 'image/png';
+            if (res.taskId) lastManusTaskId = res.taskId;
+            lastErr = null;
+            break;
+          } catch (err) {
+            lastErr = err;
+            if (!isManusQuotaError(err?.message) || i === chain.length - 1) throw err;
+            console.warn(`[job ${jobId}] Manus key #${i} hit its daily quota — failing over to the next key`);
+          }
+        }
+        if (!renderedB64 && lastErr) throw lastErr;
       } else {
         renderedB64 = await step.do(
           'ai_render',
@@ -702,9 +747,12 @@ export class RenderWorkflow extends WorkflowEntrypoint {
       ]);
       console.error(`[job ${jobId}] FAILED [${stage}]: ${safeDetail}`);
 
-      const errorText = isAdmin
-        ? `${FAILURE_MESSAGE_FA}\n\nجزئیات فنی [${stage}]: ${safeDetail}`
-        : FAILURE_MESSAGE_FA;
+      const quotaFail = isManusQuotaError(err?.message);
+      const errorText = quotaFail
+        ? 'ظرفیت رایگان امروزِ همه‌ی حساب‌های مانوس پر شده (هر حساب ۱۰ رندر در روز) 🕐\nسهمیه هر شب ساعت ۳:۳۰ بامداد به وقت ایران شارژ می‌شود؛ بعد از آن «دوباره بساز» را بزن.'
+        : isAdmin
+          ? `${FAILURE_MESSAGE_FA}\n\nجزئیات فنی [${stage}]: ${safeDetail}`
+          : FAILURE_MESSAGE_FA;
 
       const notifyFailure = async () => {
         if (statusMessageId) {
@@ -791,6 +839,7 @@ export default {
         statusMessageId: payload.statusMessageId,
         isAdmin: Boolean(payload.isAdmin),
         manusTaskId: typeof payload.manusTaskId === 'string' && payload.manusTaskId.trim() ? payload.manusTaskId.trim() : null,
+        fallbackProviders: Array.isArray(payload.fallbackProviders) ? payload.fallbackProviders : [],
       },
     });
 
