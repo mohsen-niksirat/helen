@@ -387,7 +387,7 @@ export class RenderWorkflow extends WorkflowEntrypoint {
     } = event.payload;
 
     const modelName = resolveModelName(model);
-    const botToken = this.env.BOT_TOKEN;
+    const botToken = String(this.env.BOT_TOKEN || '').trim();
     if (!botToken) {
       throw new Error('BOT_TOKEN secret is not configured');
     }
@@ -475,7 +475,7 @@ export class RenderWorkflow extends WorkflowEntrypoint {
       const safeDetail = sanitizeErrorMessage(err?.message || 'unknown error', [
         botToken,
         provider?.apiKey,
-        this.env.WORKER_SECRET,
+        String(this.env.WORKER_SECRET || '').trim(),
       ]);
       console.error(`[job ${jobId}] FAILED [${stage}]: ${safeDetail}`);
 
@@ -517,13 +517,14 @@ export default {
     if (request.method !== 'POST') {
       return json({ ok: false, error: 'method not allowed' }, 405);
     }
-    if (!env.WORKER_SECRET) {
+    const workerSecret = String(env.WORKER_SECRET || '').trim();
+    if (!workerSecret) {
       return json({ ok: false, error: 'worker secret not configured' }, 500);
     }
 
     const auth = request.headers.get('Authorization') || '';
-    const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-    if (!timingSafeEqual(token, env.WORKER_SECRET)) {
+    const token = (auth.startsWith('Bearer ') ? auth.slice(7) : '').trim();
+    if (!timingSafeEqual(token, workerSecret)) {
       return json({ ok: false, error: 'unauthorized' }, 401);
     }
 
