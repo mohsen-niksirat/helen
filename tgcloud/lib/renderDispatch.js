@@ -27,6 +27,7 @@ export async function queueAndDispatchRender({
   roomFileId,
   provider,
   isAdmin = false,
+  manusTaskId = null,
 }) {
   const workerCfg = await getWorkerConfig();
   const statusMsg = await api.sendMessage({
@@ -59,6 +60,7 @@ export async function queueAndDispatchRender({
         replyMarkup: afterRenderKeyboard(job && job.id, model.key),
         statusMessageId: statusMsgId,
         isAdmin,
+        manusTaskId,
       });
       const res = await triggerRenderWorker(workerCfg, payload, fetch);
       if (res.ok && job && job.id) {

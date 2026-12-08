@@ -141,8 +141,9 @@ export function buildWorkerPayload({
   replyMarkup,
   statusMessageId = null,
   isAdmin = false,
+  manusTaskId = null,
 }) {
-  return {
+  const payload = {
     jobId,
     chatId,
     model,
@@ -154,6 +155,8 @@ export function buildWorkerPayload({
     statusMessageId,
     isAdmin: Boolean(isAdmin),
   };
+  if (manusTaskId) payload.manusTaskId = String(manusTaskId);
+  return payload;
 }
 
 export async function triggerRenderWorker(workerCfg, payload, fetchImpl = null) {

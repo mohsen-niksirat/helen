@@ -115,6 +115,9 @@ function validatePayload(body) {
   if (body.isAdmin !== undefined && typeof body.isAdmin !== 'boolean') {
     return 'isAdmin must be a boolean';
   }
+  if (body.manusTaskId !== undefined && body.manusTaskId !== null && typeof body.manusTaskId !== 'string') {
+    return 'manusTaskId must be a string';
+  }
   return null;
 }
 
@@ -441,37 +444,45 @@ function summarizeManusOutput(task) {
   return tags.length ? tags.join(' ').slice(0, 180) : `keys:${Object.keys(task || {}).slice(0, 6).join(',')}`;
 }
 
-async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
+async function renderWithManus(provider, roomB64, sofaB64s, modelName, step, existingTaskId = null, onTaskCreated = null) {
   const base = provider.baseUrl.trim().replace(/\/$/, '');
   const noRetry = { retries: { limit: 0, delay: '1 second' } };
+  const isContinue = typeof existingTaskId === 'string' && existingTaskId.trim().length > 0;
 
   const taskId = await step.do('manus-create-task', noRetry, async () => {
-    const attachments = [
-      { filename: 'room.jpg', fileData: `data:image/jpeg;base64,${roomB64}` },
-      ...sofaB64s.slice(0, 3).map((b64, i) => ({
-        filename: `sofa${i}.jpg`,
-        fileData: `data:image/jpeg;base64,${b64}`,
-      })),
-    ];
-    const prompt =
-      buildRenderPrompt(sofaB64s.length, modelName) +
-      (sofaB64s.length > 0
-        ? ' First attached image (room.jpg) is the room; the following image(s) are the sofa reference. '
-        : ' Attached image (room.jpg) is the room. ') +
-      'Return the rendered photorealistic image as an output file.' +
-      '\nIMPORTANT: You MUST generate and attach the final edited room image as an output image file (e.g. result.png). Do not reply with text only.';
+    const prompt = isContinue
+      ? 'Please regenerate a better photorealistic version of the edited room with the same sofa model and attach the final image as an output file.\n' +
+        'IMPORTANT: You MUST generate and attach the final edited room image as an output image file (e.g. result.png). Do not reply with text only.'
+      : buildRenderPrompt(sofaB64s.length, modelName) +
+        (sofaB64s.length > 0
+          ? ' First attached image (room.jpg) is the room; the following image(s) are the sofa reference. '
+          : ' Attached image (room.jpg) is the room. ') +
+        'Return the rendered photorealistic image as an output file.' +
+        '\nIMPORTANT: You MUST generate and attach the final edited room image as an output image file (e.g. result.png). Do not reply with text only.';
+
+    const body = {
+      prompt,
+      agentProfile: (provider.model && provider.model.trim()) || 'manus-1.6-lite',
+    };
+    if (isContinue) {
+      body.taskId = existingTaskId.trim();
+    } else {
+      body.attachments = [
+        { filename: 'room.jpg', fileData: `data:image/jpeg;base64,${roomB64}` },
+        ...sofaB64s.slice(0, 3).map((b64, i) => ({
+          filename: `sofa${i}.jpg`,
+          fileData: `data:image/jpeg;base64,${b64}`,
+        })),
+      ];
+    }
 
     const res = await fetch(`${base}/tasks`, {
       method: 'POST',
       headers: {
-        API_KEY: provider.apiKey,
+        API_KEY: provider.apiKey.trim(),
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        prompt,
-        agentProfile: (provider.model && provider.model.trim()) || 'manus-1.6-lite',
-        attachments,
-      }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(30_000),
     });
     if (!res.ok) {
@@ -483,6 +494,8 @@ async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
     if (!id) throw new Error('Manus did not return a task_id');
     return String(id);
   });
+
+  if (typeof onTaskCreated === 'function') onTaskCreated(taskId);
 
   let completedWaitCount = 0;
   for (let i = 0; i < 29; i++) {
@@ -536,7 +549,7 @@ async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
       return { done: false };
     });
     if (poll.done) {
-      return { b64: poll.b64, mimeType: poll.mimeType };
+      return { b64: poll.b64, mimeType: poll.mimeType, taskId };
     }
     if (poll.completedEmpty) {
       completedWaitCount++;
@@ -547,6 +560,34 @@ async function renderWithManus(provider, roomB64, sofaB64s, modelName, step) {
   }
 
   throw new Error('Manus task timed out after 120s');
+}
+
+function buildAgainCallbackData(jobId, manusTaskId) {
+  const full = manusTaskId ? `again:${jobId}:${manusTaskId}` : `again:${jobId}`;
+  return full.length <= 64 ? full : `again:${jobId}`;
+}
+
+function withManusAgainButton(markup, jobId, manusTaskId) {
+  const againData = buildAgainCallbackData(jobId, manusTaskId);
+  if (!markup || !Array.isArray(markup.inline_keyboard)) {
+    return {
+      inline_keyboard: [
+        [{ text: '🔄 دوباره بساز', callback_data: againData }],
+        [{ text: '🛋 مدل‌های دیگه', callback_data: 'm:models' }],
+      ],
+    };
+  }
+  const baseData = `again:${jobId}`;
+  return {
+    ...markup,
+    inline_keyboard: markup.inline_keyboard.map((row) =>
+      Array.isArray(row)
+        ? row.map((btn) =>
+            btn && btn.callback_data === baseData ? { ...btn, callback_data: againData } : btn,
+          )
+        : row,
+    ),
+  };
 }
 
 export class RenderWorkflow extends WorkflowEntrypoint {
@@ -562,6 +603,7 @@ export class RenderWorkflow extends WorkflowEntrypoint {
       replyMarkup,
       statusMessageId,
       isAdmin,
+      manusTaskId,
     } = event.payload;
 
     const modelName = resolveModelName(model);
@@ -571,6 +613,7 @@ export class RenderWorkflow extends WorkflowEntrypoint {
     }
 
     let stage = 'download_room';
+    let lastManusTaskId = typeof manusTaskId === 'string' && manusTaskId.trim() ? manusTaskId.trim() : null;
     const noRetry = { retries: { limit: 0, delay: '1 second' } };
 
     try {
@@ -595,9 +638,20 @@ export class RenderWorkflow extends WorkflowEntrypoint {
       let renderedB64;
       let renderedMime = 'image/png';
       if (provider.kind === 'manus') {
-        const res = await renderWithManus(provider, roomB64, sofaB64s, modelName, step);
+        const res = await renderWithManus(
+          provider,
+          roomB64,
+          sofaB64s,
+          modelName,
+          step,
+          lastManusTaskId,
+          (id) => {
+            lastManusTaskId = id;
+          },
+        );
         renderedB64 = res.b64;
         renderedMime = res.mimeType || 'image/png';
+        if (res.taskId) lastManusTaskId = res.taskId;
       } else {
         renderedB64 = await step.do(
           'ai_render',
@@ -623,19 +677,7 @@ export class RenderWorkflow extends WorkflowEntrypoint {
         form.append('photo', new Blob([imageBytes], { type: renderedMime }), `sofa-in-room.${ext}`);
         form.append('caption', caption || `مدل «${modelName}» توی اتاق شما ✨`);
         form.append('parse_mode', 'HTML');
-        if (replyMarkup) {
-          form.append('reply_markup', JSON.stringify(replyMarkup));
-        } else {
-          form.append(
-            'reply_markup',
-            JSON.stringify({
-              inline_keyboard: [
-                [{ text: '🔄 دوباره بساز', callback_data: `again:${jobId}` }],
-                [{ text: '🛋 مدل‌های دیگه', callback_data: 'm:models' }],
-              ],
-            }),
-          );
-        }
+        form.append('reply_markup', JSON.stringify(withManusAgainButton(replyMarkup, jobId, lastManusTaskId)));
         await tgCall(botToken, 'sendPhoto', form, true);
 
         if (statusMessageId) {
@@ -681,7 +723,9 @@ export class RenderWorkflow extends WorkflowEntrypoint {
           ...(jobId
             ? {
                 reply_markup: {
-                  inline_keyboard: [[{ text: '🔄 دوباره بساز', callback_data: `again:${jobId}` }]],
+                  inline_keyboard: [
+                    [{ text: '🔄 دوباره بساز', callback_data: buildAgainCallbackData(jobId, lastManusTaskId) }],
+                  ],
                 },
               }
             : {}),
@@ -746,6 +790,7 @@ export default {
         replyMarkup: payload.replyMarkup,
         statusMessageId: payload.statusMessageId,
         isAdmin: Boolean(payload.isAdmin),
+        manusTaskId: typeof payload.manusTaskId === 'string' && payload.manusTaskId.trim() ? payload.manusTaskId.trim() : null,
       },
     });
 

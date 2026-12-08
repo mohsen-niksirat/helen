@@ -98,7 +98,8 @@ export default async function (query) {
 
   // ---- render again (from a finished job)
   if (data.startsWith('again:')) {
-    const jobId = Number(data.split(':')[1]);
+    const [, jobIdStr, manusTaskId] = data.split(':');
+    const jobId = Number(jobIdStr);
     const old = await getJobById(jobId);
     if (!old || old.userTgId !== from.id) return;
     const busy = await getUserActiveJob(from.id);
@@ -123,6 +124,7 @@ export default async function (query) {
       roomFileId: old.roomFileId,
       provider,
       isAdmin: from.id === ADMIN_ID,
+      manusTaskId: manusTaskId || null,
     });
     return;
   }
