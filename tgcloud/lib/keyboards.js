@@ -25,7 +25,7 @@ export function mainReplyKeyboard(isAdmin = false) {
   };
 }
 
-export function modelsListKeyboard(models, page = 0, pageSize = 8) {
+export function modelsListKeyboard(models, page = 0, pageSize = 10) {
   const totalPages = Math.max(1, Math.ceil(models.length / pageSize));
   const safePage = Math.max(0, Math.min(page, totalPages - 1));
   const slice = models.slice(safePage * pageSize, (safePage + 1) * pageSize);

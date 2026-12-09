@@ -18,6 +18,12 @@ test('catalog: includes base 8 models and expanded Helen Web catalog', () => {
   ]) {
     assert.ok(keys.has(k), `missing base model ${k}`);
   }
+  // Sorted newest first (highest telegramMessageId / firstId descending)
+  for (let i = 1; i < models.length; i++) {
+    const prevId = models[i - 1].telegramMessageId || models[i - 1].firstId || 0;
+    const currId = models[i].telegramMessageId || models[i].firstId || 0;
+    assert.ok(prevId >= currId, `expected descending order at index ${i}`);
+  }
 });
 
 test('catalog: every album member maps to its model', () => {

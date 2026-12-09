@@ -48,7 +48,9 @@ export function uniqueModels(seedModels = SEED_MODELS) {
     }
     map.set(m.key, { ...m, messageIds: [...m.messageIds] });
   }
-  return [...map.values()].sort((a, b) => a.firstId - b.firstId);
+  return [...map.values()].sort(
+    (a, b) => (b.telegramMessageId || b.firstId || 0) - (a.telegramMessageId || a.firstId || 0),
+  );
 }
 
 export function findByMessageId(messageId, byMessageId = BY_MESSAGE_ID, models = null) {

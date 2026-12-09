@@ -57,12 +57,6 @@ export default async function (message) {
 
   const text = (message.text || message.caption || '').trim();
 
-  try {
-    await seedDatabaseIfNeeded();
-  } catch (err) {
-    console.error('Seed error:', err);
-  }
-
   const { user } = await getOrCreateUser(from);
   const isAdmin = user.isAdmin || from.id === ADMIN_ID;
 
