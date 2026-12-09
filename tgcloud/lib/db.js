@@ -301,6 +301,28 @@ export async function setWorkerConfig(url, secret) {
   await setSetting('worker_secret', String(secret || '').trim());
 }
 
+// ---------------------------------------------------------------- sales config
+
+export async function getSalesConfig() {
+  const cfg = await getJsonSetting('sales_config', null);
+  return {
+    maxDiscountPercent: Number(cfg?.maxDiscountPercent) || 0,
+    salesNotes: String(cfg?.salesNotes || ''),
+  };
+}
+
+export async function setSalesConfig(patch) {
+  const prev = await getSalesConfig();
+  const next = {
+    maxDiscountPercent: patch.maxDiscountPercent !== undefined
+      ? Math.max(0, Math.min(50, Number(patch.maxDiscountPercent) || 0))
+      : prev.maxDiscountPercent,
+    salesNotes: patch.salesNotes !== undefined ? String(patch.salesNotes || '').trim() : prev.salesNotes,
+  };
+  await setJsonSetting('sales_config', next);
+  return next;
+}
+
 // ---------------------------------------------------------------- models seed
 
 let isDbSeeded = false;

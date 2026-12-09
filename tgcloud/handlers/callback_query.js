@@ -19,6 +19,7 @@ import {
   moveProviderUp,
   toggleProviderRole,
   getExchangeRate,
+  getSalesConfig,
   getUserActiveJob,
   getJobById,
   listRecentLogs,
@@ -490,6 +491,42 @@ export default async function (query) {
     await removeProvider(data.split(':')[1]);
     await answer('ارائه‌دهنده حذف شد 🗑');
     await renderAllList();
+    return;
+  }
+
+  if (data === 'admin:sales_cfg') {
+    const cfg = await getSalesConfig();
+    const notesPreview = cfg.salesNotes ? cfg.salesNotes : '(خالی)';
+    await edit(
+      `🧠 حافظه و تنظیمات فروش:\n\n` +
+        `🏷 حداکثر تخفیف مجاز: ${cfg.maxDiscountPercent > 0 ? `${cfg.maxDiscountPercent}٪` : 'تنظیم نشده (۰٪)'}\n` +
+        `📝 حافظه فروشگاه:\n${notesPreview}`,
+      {
+        inline_keyboard: [
+          [{ text: '🏷 تنظیم حداکثر تخفیف (%)', callback_data: 'admin:set_discount' }],
+          [{ text: '📝 افزودن/ویرایش حافظه فروشگاه', callback_data: 'admin:set_notes' }],
+          [{ text: '⬅️ بازگشت', callback_data: 'm:admin' }],
+        ],
+      },
+    );
+    return;
+  }
+
+  if (data === 'admin:set_discount') {
+    await setUserState(from.id, 'admin_sales_discount');
+    await edit(
+      'حداکثر درصد تخفیف مجاز برای فروشنده را بفرست (عدد بین ۰ تا ۵۰، مثلاً ۱۰).\nبرای غیرفعال کردن، ۰ بفرست.',
+      { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
+    );
+    return;
+  }
+
+  if (data === 'admin:set_notes') {
+    await setUserState(from.id, 'admin_sales_notes');
+    await edit(
+      'توضیحات، قوانین یا نکات فروشگاه را برای حافظه فروشنده بفرست.\nبرای پاک کردن حافظه، «0» یا «-» بفرست.',
+      { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
+    );
     return;
   }
 

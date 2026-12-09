@@ -93,8 +93,37 @@ test('salesAgent: askSalesAgent supports openai_compat and handles errors/manus 
     provider: { kind: 'gemini', baseUrl: 'https://example.com', model: 'gemini-2.5-flash', apiKey: 'AIzaSecret123456' },
     question: 'سلام',
     fetchImpl: async () => { throw new Error('timeout AIzaSecret123456'); },
+    retryDelayMs: 0,
   });
   assert.equal(errRes.ok, false);
   assert.match(errRes.error, /timeout/);
   assert.doesNotMatch(errRes.error, /AIzaSecret123456/);
+});
+
+test('salesAgent: includes maxDiscountPercent and salesNotes in prompt and auto-retries transient failures', async () => {
+  const prompt = buildSalesSystemPrompt(uniqueModels(), 0, {
+    maxDiscountPercent: 10,
+    salesNotes: 'تحویل سفارش‌ها بین ۲ تا ۳ هفته کاری است.',
+  });
+  assert.match(prompt, /تا 10٪/);
+  assert.match(prompt, /تحویل سفارش‌ها بین ۲ تا ۳ هفته کاری است/);
+
+  let calls = 0;
+  const flakyFetch = async () => {
+    calls++;
+    if (calls === 1) return { status: 503, text: async () => 'overloaded' };
+    return {
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: 'بله، تا ۱۰ درصد تخفیف داریم.' } }] }),
+    };
+  };
+  const res = await askSalesAgent({
+    provider: { kind: 'openai_compat', baseUrl: 'https://openrouter.ai/api/v1', model: 'm', apiKey: 'k' },
+    question: 'تخفیف دارید؟',
+    salesConfig: { maxDiscountPercent: 10, salesNotes: '' },
+    fetchImpl: flakyFetch,
+    retryDelayMs: 0,
+  });
+  assert.equal(calls, 2);
+  assert.deepEqual(res, { ok: true, reply: 'بله، تا ۱۰ درصد تخفیف داریم.' });
 });

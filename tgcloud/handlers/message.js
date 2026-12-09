@@ -14,6 +14,8 @@ import {
   getActiveChatProvider,
   getExchangeRate,
   setExchangeRate,
+  getSalesConfig,
+  setSalesConfig,
   setWorkerConfig,
   getUserActiveJob,
   listProviders,
@@ -272,6 +274,35 @@ export default async function (message) {
     });
     return;
   }
+  if (isAdmin && user.state === 'admin_sales_discount') {
+    const raw = toLatinDigits(text).replace(/[٪%\s]/g, '');
+    const pct = parseFloat(raw);
+    if (!Number.isFinite(pct) || pct < 0 || pct > 50) {
+      await api.sendMessage({ chat_id: chat.id, text: 'عدد معتبر نیست؛ درصد تخفیف را بین ۰ تا ۵۰ بفرست (مثلاً ۱۰).' });
+      return;
+    }
+    const saved = await setSalesConfig({ maxDiscountPercent: Math.round(pct) });
+    await setUserState(from.id, 'idle');
+    await api.sendMessage({
+      chat_id: chat.id,
+      text: saved.maxDiscountPercent > 0
+        ? `✅ حداکثر تخفیف مجاز فروشنده ثبت شد: ${saved.maxDiscountPercent}٪`
+        : '✅ تخفیف خودکار فروشنده غیرفعال شد (۰٪).',
+      reply_markup: adminKeyboard(await getActiveProvider()),
+    });
+    return;
+  }
+  if (isAdmin && user.state === 'admin_sales_notes') {
+    const cleared = text === '0' || text === '۰' || text === '-';
+    await setSalesConfig({ salesNotes: cleared ? '' : text });
+    await setUserState(from.id, 'idle');
+    await api.sendMessage({
+      chat_id: chat.id,
+      text: cleared ? '✅ حافظه فروشگاه پاک شد.' : '✅ حافظه فروشگاه برای فروشنده ذخیره شد.',
+      reply_markup: adminKeyboard(await getActiveProvider()),
+    });
+    return;
+  }
   if (isAdmin && user.state === 'admin_rate') {
     const raw = toLatinDigits(text).replace(/[٬,\s]/g, '');
     const rate = parseFloat(raw);
@@ -405,24 +436,27 @@ export default async function (message) {
       const provider = await getActiveChatProvider();
       if (provider) {
         const rate = await getExchangeRate();
+        const salesConfig = await getSalesConfig();
         const sales = await askSalesAgent({
           provider,
           question: text,
           catalogModels: uniqueModels(),
           dollarRate: rate,
+          salesConfig,
           fetchImpl: fetch,
         });
         if (sales.ok && sales.reply) {
           await api.sendMessage({ chat_id: chat.id, text: sales.reply });
           return;
         }
-        if (from.id === ADMIN_ID && sales.error) {
-          await api.sendMessage({
-            chat_id: chat.id,
-            text: `${TEXTS.modelNotFound}\n\nجزئیات فنی [sales_agent]: ${sales.error}`,
-          });
-          return;
-        }
+        const humanFallback = 'الان پیام‌تون درست به دستم نرسید؛ لطفاً یک بار دیگه بفرستید تا دقیق راهنمایی‌تون کنم 🙏';
+        await api.sendMessage({
+          chat_id: chat.id,
+          text: from.id === ADMIN_ID && sales.error
+            ? `${humanFallback}\n\nجزئیات فنی [sales_agent]: ${sales.error}`
+            : humanFallback,
+        });
+        return;
       }
       await api.sendMessage({ chat_id: chat.id, text: TEXTS.modelNotFound });
       return;
