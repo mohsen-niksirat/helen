@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   PRESETS, createProviderDraft, maskKey, validateBaseUrl, validateProvider, providerSummary,
   buildGeminiBody, buildOpenAiFields, testProvider,
+  providerRoles, filterProvidersByRole, removeRoleFromProvider, reorderProviderUp,
 } from '../tgcloud/lib/providers.js';
 
 test('providers: preset defaults', () => {
@@ -151,4 +152,36 @@ test('providers: multiple keys for the same provider get unique ids within 64-by
   assert.ok(Buffer.byteLength(`admin_del:${m2.id}`, 'utf8') <= 64);
   const or1 = createProviderDraft('openrouter', 'eeee');
   assert.ok(Buffer.byteLength(`admin_use_chat:${or1.id}`, 'utf8') <= 64);
+  assert.ok(Buffer.byteLength(`admin_up:image:${or1.id}`, 'utf8') <= 64);
+  assert.ok(Buffer.byteLength(`admin_del_role:image:${or1.id}`, 'utf8') <= 64);
+});
+
+test('providers: roles, per-role deletion, and priority move-up', () => {
+  const legacy = { id: 'legacy-1', name: 'Gemini', createdAt: 1 };
+  assert.deepEqual(providerRoles(legacy), ['image', 'chat']);
+
+  const imgOnly = { id: 'manus-1', name: 'Manus 1', roles: ['image'], createdAt: 2 };
+  const img2 = { id: 'manus-2', name: 'Manus 2', roles: ['image'], createdAt: 3 };
+  const chatOnly = { id: 'gem-chat', name: 'Gemini Chat', roles: ['chat'], createdAt: 4 };
+
+  const all = [legacy, imgOnly, img2, chatOnly];
+  assert.deepEqual(filterProvidersByRole(all, 'image').map((p) => p.id), ['legacy-1', 'manus-1', 'manus-2']);
+  assert.deepEqual(filterProvidersByRole(all, 'chat').map((p) => p.id), ['legacy-1', 'gem-chat']);
+
+  // Deleting from chat keeps image role intact
+  const delChat = removeRoleFromProvider(legacy, 'chat');
+  assert.equal(delChat.deleted, false);
+  assert.deepEqual(delChat.provider.roles, ['image']);
+
+  // Deleting the last remaining role marks provider deleted
+  const delImg = removeRoleFromProvider(delChat.provider, 'image');
+  assert.equal(delImg.deleted, true);
+  assert.equal(delImg.provider, null);
+
+  // Moving manus-2 up swaps it ahead of manus-1
+  const reordered = reorderProviderUp(all, 'manus-2', 'image');
+  assert.ok(reordered);
+  assert.deepEqual(filterProvidersByRole(reordered, 'image').map((p) => p.id), ['legacy-1', 'manus-2', 'manus-1']);
+  // Moving the top item returns null
+  assert.equal(reorderProviderUp(reordered, 'legacy-1', 'image'), null);
 });

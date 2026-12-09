@@ -5,6 +5,13 @@ import { SEED_MODELS } from './seed_data.js';
 import { ADMIN_ID } from './constants.js';
 import { uniqueModels, claimMediaGroupWith } from './catalog.js';
 import { isJobActive, ACTIVE_JOB_TTL_SEC, nowSec } from './jobs.js';
+import {
+  hasProviderRole,
+  sortProviders,
+  filterProvidersByRole,
+  removeRoleFromProvider,
+  reorderProviderUp,
+} from './providers.js';
 
 export { ADMIN_ID };
 
@@ -124,7 +131,7 @@ export async function clearProviderDraft(tgId) {
 
 export async function listProviders() {
   const rows = await db.select().from(settings).all();
-  return rows
+  const parsed = rows
     .filter((r) => r.key.startsWith('provider:'))
     .map((r) => {
       try {
@@ -133,8 +140,12 @@ export async function listProviders() {
         return null;
       }
     })
-    .filter(Boolean)
-    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    .filter(Boolean);
+  return sortProviders(parsed);
+}
+
+export async function listProvidersByRole(role) {
+  return filterProvidersByRole(await listProviders(), role);
 }
 
 export async function getProvider(id) {
@@ -153,10 +164,43 @@ export async function removeProvider(id) {
   if (activeChat === id) await setSetting('active_chat_provider_id', null);
 }
 
+export async function removeProviderFromRole(id, role) {
+  const cfg = await getProvider(id);
+  if (!cfg) return false;
+  const res = removeRoleFromProvider(cfg, role);
+  if (res.deleted) {
+    await setSetting(`provider:${id}`, null);
+  } else {
+    await saveProvider(res.provider);
+  }
+  if (role === 'image') {
+    const active = await getSetting('active_provider');
+    if (active === id) await setSetting('active_provider', null);
+  }
+  if (role === 'chat') {
+    const activeChat = await getSetting('active_chat_provider_id');
+    if (activeChat === id) await setSetting('active_chat_provider_id', null);
+  }
+  return true;
+}
+
+export async function moveProviderUp(id, role) {
+  const updated = reorderProviderUp(await listProviders(), id, role);
+  if (!updated) return false;
+  for (const p of updated) {
+    await saveProvider(p);
+  }
+  return true;
+}
+
 export async function getActiveProvider() {
   const id = await getSetting('active_provider');
-  if (!id) return null;
-  return getProvider(id);
+  if (id) {
+    const cfg = await getProvider(id);
+    if (cfg && hasProviderRole(cfg, 'image')) return cfg;
+  }
+  const imgList = await listProvidersByRole('image');
+  return imgList[0] || null;
 }
 
 export async function setActiveProvider(id) {
@@ -170,9 +214,12 @@ export async function getActiveChatProvider() {
   const id = await getSetting('active_chat_provider_id');
   if (id) {
     const cfg = await getProvider(id);
-    if (cfg) return cfg;
+    if (cfg && hasProviderRole(cfg, 'chat')) return cfg;
   }
-  return getActiveProvider();
+  const fallback = await getActiveProvider();
+  if (fallback && hasProviderRole(fallback, 'chat')) return fallback;
+  const chatList = await listProvidersByRole('chat');
+  return chatList[0] || null;
 }
 
 export async function setActiveChatProvider(id) {

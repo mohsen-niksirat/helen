@@ -8,12 +8,15 @@ import {
   setProviderDraft,
   clearProviderDraft,
   listProviders,
+  listProvidersByRole,
   getActiveProvider,
   setActiveProvider,
   getActiveChatProvider,
   setActiveChatProvider,
   saveProvider,
   removeProvider,
+  removeProviderFromRole,
+  moveProviderUp,
   getExchangeRate,
   getUserActiveJob,
   getJobById,
@@ -165,10 +168,28 @@ export default async function (query) {
   if (!isAdmin) return;
 
   if (data === 'admin:add') {
+    await edit(
+      'این کلید برای کدام بخش اضافه شود؟',
+      {
+        inline_keyboard: [
+          [{ text: '🎨 تولید عکس', callback_data: 'admin_add_role:image' }],
+          [{ text: '💬 چت فروشنده', callback_data: 'admin_add_role:chat' }],
+          [{ text: '🎨💬 هر دو', callback_data: 'admin_add_role:both' }],
+          [{ text: '⬅️ بازگشت', callback_data: 'm:admin' }],
+        ],
+      },
+    );
+    return;
+  }
+
+  if (data.startsWith('admin_add_role:')) {
+    const roleChoice = data.split(':')[1];
+    const roles = roleChoice === 'image' ? ['image'] : roleChoice === 'chat' ? ['chat'] : ['image', 'chat'];
+    await setProviderDraft(from.id, { roles });
     const rows = Object.entries(PRESETS).map(([id, p]) => [
       { text: `${p.name} — ${p.hint}`, callback_data: `preset:${id}` },
     ]);
-    rows.push([{ text: '⬅️ بازگشت', callback_data: 'm:admin' }]);
+    rows.push([{ text: '⬅️ بازگشت', callback_data: 'admin:add' }]);
     await edit(
       'کدوم ارائه‌دهنده رو اضافه کنم؟\nپیش‌فرض‌ها فقط کلید می‌خوان؛ کاستوم هر سه فیلد رو می‌خواد.',
       { inline_keyboard: rows },
@@ -179,7 +200,9 @@ export default async function (query) {
   if (data.startsWith('preset:')) {
     const presetId = data.split(':')[1];
     const preset = PRESETS[presetId];
-    const draft = createProviderDraft(presetId);
+    const prevDraft = await getProviderDraft(from.id);
+    const roles = Array.isArray(prevDraft?.roles) && prevDraft.roles.length ? prevDraft.roles : ['image', 'chat'];
+    const draft = createProviderDraft(presetId, undefined, roles);
     if (!preset || !draft) return;
     await setProviderDraft(from.id, draft);
     await setUserState(from.id, 'admin_provider_base');
@@ -234,9 +257,11 @@ export default async function (query) {
       await edit('چیزی برای ذخیره نیست.', backToAdminKeyboard());
       return;
     }
+    const roles = Array.isArray(draft.roles) && draft.roles.length ? draft.roles : ['image', 'chat'];
     const cfg = {
       id: draft.id, name: draft.name, kind: draft.kind,
       baseUrl: draft.baseUrl, model: draft.model, apiKey: draft.apiKey,
+      roles,
       createdAt: Math.floor(Date.now() / 1000),
     };
     const err = validateProvider(cfg);
@@ -261,7 +286,8 @@ export default async function (query) {
       }
     }
     await saveProvider(cfg);
-    await setActiveProvider(cfg.id);
+    if (roles.includes('image')) await setActiveProvider(cfg.id);
+    if (roles.includes('chat')) await setActiveChatProvider(cfg.id);
     await clearProviderDraft(from.id);
     await setUserState(from.id, 'idle');
     await edit(
@@ -282,42 +308,76 @@ export default async function (query) {
   }
 
   if (data === 'admin:list') {
-    const providers = await listProviders();
-    const activeId = (await getActiveProvider())?.id;
-    const activeChatId = (await getActiveChatProvider())?.id;
+    await edit(
+      'کدام بخش را مدیریت می‌کنی؟',
+      {
+        inline_keyboard: [
+          [{ text: '🎨 کلیدهای تولید عکس', callback_data: 'admin:list_img' }],
+          [{ text: '💬 کلیدهای چت فروشنده', callback_data: 'admin:list_chat' }],
+          [{ text: '⬅️ بازگشت', callback_data: 'm:admin' }],
+        ],
+      },
+    );
+    return;
+  }
+
+  const renderRoleList = async (role) => {
+    const providers = await listProvidersByRole(role);
+    const activeId = role === 'image'
+      ? (await getActiveProvider())?.id
+      : (await getActiveChatProvider())?.id;
+    const title = role === 'image' ? '🎨 کلیدهای تولید عکس' : '💬 کلیدهای چت فروشنده';
     if (providers.length === 0) {
-      await edit('هنوز ارائه‌دهنده‌ای اضافه نشده.', backToAdminKeyboard());
+      await edit(`${title}\n\nهنوز کلیدی برای این بخش اضافه نشده.`, {
+        inline_keyboard: [[{ text: '⬅️ بازگشت', callback_data: 'admin:list' }]],
+      });
       return;
     }
     const nowSec = Math.floor(Date.now() / 1000);
-    const imgLines = [];
-    const chatLines = [];
+    const lines = [];
     const rows = [];
     for (const p of providers) {
-      const ex = p.kind === 'manus' ? await getManusKeyExhausted(p.id) : 0;
+      const ex = role === 'image' && p.kind === 'manus' ? await getManusKeyExhausted(p.id) : 0;
       const drained = ex > nowSec;
-      const base = `• ${p.name} — ${p.model} — ${maskKey(p.apiKey)}`;
-      imgLines.push(
-        base +
+      lines.push(
+        `• ${p.name} — ${p.model} — ${maskKey(p.apiKey)}` +
           (drained ? ` ⏸ تا ساعت ${formatTehranClock(ex)}` : '') +
           (p.id === activeId ? ' ✅ فعال' : ''),
       );
-      if (p.kind !== 'manus') {
-        chatLines.push(base + (p.id === activeChatId ? ' ✅ فعال' : ''));
-      }
       rows.push([
-        { text: `${p.id === activeId ? '✅ ' : ''}🎨 ${p.name} (${maskKey(p.apiKey)})${drained ? ' ⏸' : ''}`, callback_data: `admin_use:${p.id}` },
-        { text: `${p.id === activeChatId ? '✅ ' : ''}💬 چت`, callback_data: `admin_use_chat:${p.id}` },
-        { text: '🗑', callback_data: `admin_del:${p.id}` },
+        {
+          text: `${p.id === activeId ? '✅ ' : ''}${p.name} (${maskKey(p.apiKey)})${drained ? ' ⏸' : ''}`,
+          callback_data: role === 'image' ? `admin_use:${p.id}` : `admin_use_chat:${p.id}`,
+        },
+        { text: '⬆️ اولویت', callback_data: `admin_up:${role}:${p.id}` },
+        { text: '🗑 حذف', callback_data: `admin_del_role:${role}:${p.id}` },
       ]);
     }
-    rows.push([{ text: '⬅️ بازگشت', callback_data: 'm:admin' }]);
-    const text =
-      '🎨 کلیدهای تولید عکس:\n' +
-      imgLines.join('\n') +
-      '\n\n💬 کلیدهای چت فروشنده:\n' +
-      (chatLines.length ? chatLines.join('\n') : '• (از کلیدهای Gemini / OpenAI / OpenRouter اضافه کن)');
-    await edit(text, { inline_keyboard: rows });
+    rows.push([{ text: '⬅️ بازگشت', callback_data: 'admin:list' }]);
+    await edit(`${title}:\n` + lines.join('\n'), { inline_keyboard: rows });
+  };
+
+  if (data === 'admin:list_img') {
+    await renderRoleList('image');
+    return;
+  }
+
+  if (data === 'admin:list_chat') {
+    await renderRoleList('chat');
+    return;
+  }
+
+  if (data.startsWith('admin_up:')) {
+    const [, role, id] = data.split(':');
+    await moveProviderUp(id, role);
+    await renderRoleList(role === 'chat' ? 'chat' : 'image');
+    return;
+  }
+
+  if (data.startsWith('admin_del_role:')) {
+    const [, role, id] = data.split(':');
+    await removeProviderFromRole(id, role);
+    await renderRoleList(role === 'chat' ? 'chat' : 'image');
     return;
   }
 

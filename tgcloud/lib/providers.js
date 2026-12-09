@@ -68,7 +68,48 @@ export function validateBaseUrl(baseUrl) {
   return null;
 }
 
-export function createProviderDraft(presetId, suffix = Math.random().toString(36).slice(2, 6)) {
+export function providerRoles(p) {
+  return Array.isArray(p?.roles) && p.roles.length ? p.roles : ['image', 'chat'];
+}
+
+export function hasProviderRole(p, role) {
+  return providerRoles(p).includes(role);
+}
+
+export function sortProviders(providers) {
+  return [...(providers || [])].sort(
+    (a, b) => (a.order ?? a.createdAt ?? 0) - (b.order ?? b.createdAt ?? 0),
+  );
+}
+
+export function filterProvidersByRole(providers, role) {
+  return sortProviders(providers).filter((p) => hasProviderRole(p, role));
+}
+
+export function removeRoleFromProvider(p, role) {
+  const remaining = providerRoles(p).filter((r) => r !== role);
+  if (remaining.length === 0) return { deleted: true, provider: null };
+  return { deleted: false, provider: { ...p, roles: remaining } };
+}
+
+export function reorderProviderUp(providers, id, role) {
+  const list = filterProvidersByRole(providers, role);
+  const idx = list.findIndex((p) => p.id === id);
+  if (idx <= 0) return null;
+  const normalized = list.map((p, i) => ({ ...p, order: i + 1 }));
+  const prev = normalized[idx - 1];
+  const curr = normalized[idx];
+  const tmp = prev.order;
+  prev.order = curr.order;
+  curr.order = tmp;
+  return normalized;
+}
+
+export function createProviderDraft(
+  presetId,
+  suffix = Math.random().toString(36).slice(2, 6),
+  roles = ['image', 'chat'],
+) {
   const preset = PRESETS[presetId];
   if (!preset) return null;
   return {
@@ -79,6 +120,7 @@ export function createProviderDraft(presetId, suffix = Math.random().toString(36
     baseUrl: preset.baseUrl,
     model: preset.model,
     apiKey: '',
+    roles: Array.isArray(roles) && roles.length ? roles : ['image', 'chat'],
   };
 }
 
