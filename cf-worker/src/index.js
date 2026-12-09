@@ -121,6 +121,20 @@ function resolveModelName(model) {
   return '';
 }
 
+function isValidProvider(p) {
+  return Boolean(
+    p &&
+      typeof p === 'object' &&
+      (p.kind === 'gemini' || p.kind === 'openai_compat' || p.kind === 'manus') &&
+      typeof p.baseUrl === 'string' &&
+      /^https?:\/\/[^\s/$.?#][^\s]*$/i.test(p.baseUrl.trim()) &&
+      typeof p.model === 'string' &&
+      p.model.trim() &&
+      typeof p.apiKey === 'string' &&
+      p.apiKey.trim(),
+  );
+}
+
 function validatePayload(body) {
   if (!body || typeof body !== 'object') return 'invalid JSON payload';
   if (body.jobId === undefined || body.jobId === null || String(body.jobId).trim() === '') {
@@ -167,6 +181,14 @@ function validatePayload(body) {
   }
   if (body.manusTaskId !== undefined && body.manusTaskId !== null && typeof body.manusTaskId !== 'string') {
     return 'manusTaskId must be a string';
+  }
+  if (body.fallbackProviders !== undefined && body.fallbackProviders !== null) {
+    if (!Array.isArray(body.fallbackProviders) || body.fallbackProviders.length > 4) {
+      return 'fallbackProviders must be an array of at most 4 providers';
+    }
+    for (const fp of body.fallbackProviders) {
+      if (!isValidProvider(fp)) return 'fallbackProviders contains an invalid provider';
+    }
   }
   return null;
 }
@@ -609,18 +631,14 @@ async function renderWithManus(provider, roomB64, sofaB64s, modelName, step, exi
           return { done: false, completedEmpty: true, summary: summarizeManusOutput(task) };
         }
         console.log('[manus] selected output URL:', imageUrl);
-        const imgRes = await fetch(imageUrl, { signal: AbortSignal.timeout(30_000) });
-        if (!imgRes.ok) {
-          throw new Error(`Manus image download HTTP ${imgRes.status}`);
-        }
-        const mimeType = (imgRes.headers.get('content-type') || 'image/png').split(';')[0].trim();
-        const bytes = new Uint8Array(await imgRes.arrayBuffer());
-        return { done: true, b64: bytesToBase64(bytes), mimeType };
+        // Never return image bytes from a step (1 MiB step-output cap):
+        // only the tiny URL goes through; send_photo downloads it.
+        return { done: true, imageUrl };
       }
       return { done: false };
     });
     if (poll.done) {
-      return { b64: poll.b64, mimeType: poll.mimeType, taskId };
+      return { imageUrl: poll.imageUrl, taskId };
     }
     if (poll.completedEmpty) {
       completedWaitCount++;
@@ -695,19 +713,21 @@ export class RenderWorkflow extends WorkflowEntrypoint {
 
       stage = 'download_sofa';
       const sofaIds = Array.isArray(sofaFileIds) ? sofaFileIds : [];
-      const sofaB64s = sofaIds.length
-        ? await step.do('download_sofa', noRetry, async () => {
-            const sofas = [];
-            for (const fid of sofaIds) {
-              sofas.push(await downloadTelegramFileB64(botToken, fid));
-            }
-            return sofas;
-          })
-        : [];
+      const sofaB64s = [];
+      for (let si = 0; si < sofaIds.length; si++) {
+        // One step per photo so no single step output nears the 1 MiB cap.
+        sofaB64s.push(
+          await step.do(`download_sofa_${si}`, noRetry, async () =>
+            downloadTelegramFileB64(botToken, sofaIds[si]),
+          ),
+        );
+      }
 
       stage = 'ai_render';
-      let renderedB64;
-      let renderedMime = 'image/png';
+      // Image bytes must never leave a step (1 MiB step-output cap), so the
+      // render result is either a tiny URL (Manus) or rendered inside the
+      // send_photo step itself (Gemini / OpenAI-compatible / OpenRouter).
+      let renderedImageUrl = null;
       if (provider.kind === 'manus') {
         // Manus drain policy — when a key hits its daily quota (10/10),
         // mark it unusable in the bot (admin gets notified) and fail over
@@ -731,8 +751,7 @@ export class RenderWorkflow extends WorkflowEntrypoint {
               },
               i,
             );
-            renderedB64 = res.b64;
-            renderedMime = res.mimeType || 'image/png';
+            renderedImageUrl = res.imageUrl;
             if (res.taskId) lastManusTaskId = res.taskId;
             lastErr = null;
             break;
@@ -752,26 +771,26 @@ export class RenderWorkflow extends WorkflowEntrypoint {
             }
           }
         }
-        if (!renderedB64 && lastErr) throw lastErr;
-      } else {
-        renderedB64 = await step.do(
-          'ai_render',
-          {
-            retries: { limit: 0, delay: '1 second' },
-            timeout: '3 minutes',
-          },
-          async () => {
-            if (provider.kind === 'gemini') {
-              return await renderWithGemini(provider, sofaB64s, roomB64, modelName);
-            }
-            return await renderWithOpenAiCompat(provider, sofaB64s, roomB64, modelName);
-          },
-        );
+        if (!renderedImageUrl && lastErr) throw lastErr;
       }
 
-      stage = 'send_photo';
-      await step.do('send_photo', noRetry, async () => {
-        const imageBytes = base64ToBytes(renderedB64);
+      stage = provider.kind === 'manus' ? 'send_photo' : 'ai_render';
+      await step.do('send_photo', { retries: { limit: 0, delay: '1 second' }, timeout: '5 minutes' }, async () => {
+        let imageBytes;
+        let renderedMime = 'image/png';
+        if (renderedImageUrl) {
+          const imgRes = await fetch(renderedImageUrl, { signal: AbortSignal.timeout(30_000) });
+          if (!imgRes.ok) throw new Error(`Manus image download HTTP ${imgRes.status}`);
+          renderedMime = (imgRes.headers.get('content-type') || 'image/png').split(';')[0].trim();
+          imageBytes = new Uint8Array(await imgRes.arrayBuffer());
+        } else {
+          const b64 =
+            provider.kind === 'gemini'
+              ? await renderWithGemini(provider, sofaB64s, roomB64, modelName)
+              : await renderWithOpenAiCompat(provider, sofaB64s, roomB64, modelName);
+          imageBytes = base64ToBytes(b64);
+          stage = 'send_photo';
+        }
         const ext = renderedMime === 'image/jpeg' ? 'jpg' : 'png';
         const form = new FormData();
         form.append('chat_id', String(chatId));

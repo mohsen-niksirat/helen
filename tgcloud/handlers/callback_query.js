@@ -10,6 +10,8 @@ import {
   listProviders,
   getActiveProvider,
   setActiveProvider,
+  getActiveChatProvider,
+  setActiveChatProvider,
   saveProvider,
   removeProvider,
   getExchangeRate,
@@ -269,35 +271,56 @@ export default async function (query) {
   if (data === 'admin:list') {
     const providers = await listProviders();
     const activeId = (await getActiveProvider())?.id;
+    const activeChatId = (await getActiveChatProvider())?.id;
     if (providers.length === 0) {
       await edit('هنوز ارائه‌دهنده‌ای اضافه نشده.', backToAdminKeyboard());
       return;
     }
     const nowSec = Math.floor(Date.now() / 1000);
-    const lines = [];
+    const imgLines = [];
+    const chatLines = [];
     const rows = [];
     for (const p of providers) {
       const ex = p.kind === 'manus' ? await getManusKeyExhausted(p.id) : 0;
       const drained = ex > nowSec;
-      lines.push(
-        `• ${p.name} — ${p.model} — ${maskKey(p.apiKey)}` +
+      const base = `• ${p.name} — ${p.model} — ${maskKey(p.apiKey)}`;
+      imgLines.push(
+        base +
           (drained ? ` ⏸ تا ساعت ${formatTehranClock(ex)}` : '') +
           (p.id === activeId ? ' ✅ فعال' : ''),
       );
+      if (p.kind !== 'manus') {
+        chatLines.push(base + (p.id === activeChatId ? ' ✅ فعال' : ''));
+      }
       rows.push([
-        { text: `${p.id === activeId ? '✅ ' : ''}${p.name} (${maskKey(p.apiKey)})${drained ? ' ⏸' : ''}`, callback_data: `admin_use:${p.id}` },
-        { text: '🗑 حذف', callback_data: `admin_del:${p.id}` },
+        { text: `${p.id === activeId ? '✅ ' : ''}🎨 ${p.name} (${maskKey(p.apiKey)})${drained ? ' ⏸' : ''}`, callback_data: `admin_use:${p.id}` },
+        { text: `${p.id === activeChatId ? '✅ ' : ''}💬 چت`, callback_data: `admin_use_chat:${p.id}` },
+        { text: '🗑', callback_data: `admin_del:${p.id}` },
       ]);
     }
     rows.push([{ text: '⬅️ بازگشت', callback_data: 'm:admin' }]);
-    await edit('ارائه‌دهنده‌ها:\n' + lines.join('\n'), { inline_keyboard: rows });
+    const text =
+      '🎨 کلیدهای تولید عکس:\n' +
+      imgLines.join('\n') +
+      '\n\n💬 کلیدهای چت فروشنده:\n' +
+      (chatLines.length ? chatLines.join('\n') : '• (از کلیدهای Gemini / OpenAI / OpenRouter اضافه کن)');
+    await edit(text, { inline_keyboard: rows });
     return;
   }
 
-  if (data.startsWith('admin_use:')) {
+  if (data.startsWith('admin_use:') || data.startsWith('admin_use_img:')) {
     const ok = await setActiveProvider(data.split(':')[1]);
     await edit(
-      ok ? 'ارائه‌دهنده فعال شد ✅' : 'پیدا نشد.',
+      ok ? 'ارائه‌دهنده‌ی عکس فعال شد 🎨✅' : 'پیدا نشد.',
+      adminKeyboard(await getActiveProvider()),
+    );
+    return;
+  }
+
+  if (data.startsWith('admin_use_chat:')) {
+    const ok = await setActiveChatProvider(data.split(':')[1]);
+    await edit(
+      ok ? 'ارائه‌دهنده‌ی چت (فروشنده) فعال شد 💬✅' : 'پیدا نشد.',
       adminKeyboard(await getActiveProvider()),
     );
     return;
@@ -335,6 +358,7 @@ export default async function (query) {
 
 async function adminPanelText() {
   const provider = await getActiveProvider();
+  const chatProvider = await getActiveChatProvider();
   const rate = await getExchangeRate();
   const pool = manusKeyPool(await listProviders());
   const nowSec = Math.floor(Date.now() / 1000);
@@ -351,7 +375,8 @@ async function adminPanelText() {
       : '';
   return (
     `پنل ادمین ⚙️\n\n` +
-    `ارائه‌دهنده‌ی فعال: ${provider ? `${provider.name} (${provider.model})` : '—'}\n` +
+    `🎨 ارائه‌دهنده‌ی عکس: ${provider ? `${provider.name} (${provider.model})` : '—'}\n` +
+    `💬 ارائه‌دهنده‌ی چت (فروشنده): ${chatProvider ? `${chatProvider.name} (${chatProvider.model})` : '—'}\n` +
     manusLine +
     `نرخ دلار: ${rate ? `${rate.toLocaleString('en-US')} تومان` : 'تنظیم نشده'}`
   );

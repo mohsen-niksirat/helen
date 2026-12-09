@@ -147,5 +147,8 @@ test('providers: multiple keys for the same provider get unique ids within 64-by
   assert.notEqual(g1.id, g2.id);
   assert.notEqual(m1.id, m2.id);
   assert.ok(Buffer.byteLength(`admin_use:${g1.id}`, 'utf8') <= 64);
+  assert.ok(Buffer.byteLength(`admin_use_chat:${g1.id}`, 'utf8') <= 64);
   assert.ok(Buffer.byteLength(`admin_del:${m2.id}`, 'utf8') <= 64);
+  const or1 = createProviderDraft('openrouter', 'eeee');
+  assert.ok(Buffer.byteLength(`admin_use_chat:${or1.id}`, 'utf8') <= 64);
 });

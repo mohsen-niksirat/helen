@@ -11,6 +11,7 @@ import {
   setProviderDraft,
   clearProviderDraft,
   getActiveProvider,
+  getActiveChatProvider,
   getExchangeRate,
   setExchangeRate,
   setWorkerConfig,
@@ -391,7 +392,7 @@ export default async function (message) {
   if (text && !text.startsWith('/') && text.length >= 2) {
     const model = findByText(text);
     if (!model) {
-      const provider = await getActiveProvider();
+      const provider = await getActiveChatProvider();
       if (provider) {
         const rate = await getExchangeRate();
         const sales = await askSalesAgent({
@@ -444,6 +445,7 @@ async function confirmModel(chatId, tgId, model, sofaFileIds, mediaGroupId = nul
 
 export async function sendAdminPanel(chatId) {
   const provider = await getActiveProvider();
+  const chatProvider = await getActiveChatProvider();
   const rate = await getExchangeRate();
   const rateText = rate ? `${rate.toLocaleString('en-US')} تومان` : 'تنظیم نشده';
   let manusLine = '';
@@ -465,7 +467,8 @@ export async function sendAdminPanel(chatId) {
     chat_id: chatId,
     text:
       `پنل ادمین ⚙️\n\n` +
-      `ارائه‌دهنده‌ی فعال: ${provider ? `${provider.name} (${provider.model})` : '—'}\n` +
+      `🎨 ارائه‌دهنده‌ی عکس: ${provider ? `${provider.name} (${provider.model})` : '—'}\n` +
+      `💬 ارائه‌دهنده‌ی چت (فروشنده): ${chatProvider ? `${chatProvider.name} (${chatProvider.model})` : '—'}\n` +
       manusLine +
       `نرخ دلار: ${rateText}`,
     reply_markup: adminKeyboard(provider),

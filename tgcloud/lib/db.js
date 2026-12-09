@@ -144,6 +144,8 @@ export async function removeProvider(id) {
   await setSetting(`provider:${id}`, null);
   const active = await getSetting('active_provider');
   if (active === id) await setSetting('active_provider', null);
+  const activeChat = await getSetting('active_chat_provider_id');
+  if (activeChat === id) await setSetting('active_chat_provider_id', null);
 }
 
 export async function getActiveProvider() {
@@ -156,6 +158,22 @@ export async function setActiveProvider(id) {
   const cfg = await getProvider(id);
   if (!cfg) return false;
   await setSetting('active_provider', id);
+  return true;
+}
+
+export async function getActiveChatProvider() {
+  const id = await getSetting('active_chat_provider_id');
+  if (id) {
+    const cfg = await getProvider(id);
+    if (cfg) return cfg;
+  }
+  return getActiveProvider();
+}
+
+export async function setActiveChatProvider(id) {
+  const cfg = await getProvider(id);
+  if (!cfg) return false;
+  await setSetting('active_chat_provider_id', id);
   return true;
 }
 
