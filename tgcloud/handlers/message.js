@@ -400,6 +400,13 @@ export default async function (message) {
           await api.sendMessage({ chat_id: chat.id, text: sales.reply });
           return;
         }
+        if (from.id === ADMIN_ID && sales.error) {
+          await api.sendMessage({
+            chat_id: chat.id,
+            text: `${TEXTS.modelNotFound}\n\nجزئیات فنی [sales_agent]: ${sales.error}`,
+          });
+          return;
+        }
       }
       await api.sendMessage({ chat_id: chat.id, text: TEXTS.modelNotFound });
       return;

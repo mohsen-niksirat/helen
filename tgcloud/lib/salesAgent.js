@@ -1,5 +1,6 @@
 // Pure Sales Representative AI Agent (no 'sdk' import — testable with plain node).
 import { mainPriceMillion, installmentMillion, faNumber } from './catalog.js';
+import { sanitizeErrorText } from './jobs.js';
 
 export function buildSalesSystemPrompt(catalogModels = [], dollarRate = 0) {
   const modelLines = (catalogModels || []).map((m) => {
@@ -36,6 +37,18 @@ function resolveChatModel(provider) {
   return m;
 }
 
+function extractOpenAiReply(data) {
+  const content = data?.choices?.[0]?.message?.content;
+  if (typeof content === 'string') return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (typeof part === 'string' ? part : part?.text || ''))
+      .join('')
+      .trim();
+  }
+  return '';
+}
+
 export async function askSalesAgent({
   provider,
   question,
@@ -45,17 +58,19 @@ export async function askSalesAgent({
   timeoutMs = 7000,
 }) {
   if (!provider || !question || typeof fetchImpl !== 'function') {
-    return { ok: false };
+    return { ok: false, error: 'missing provider or fetch' };
   }
   if (provider.kind !== 'gemini' && provider.kind !== 'openai_compat') {
-    return { ok: false };
+    return { ok: false, error: `unsupported chat provider kind: ${provider.kind}` };
   }
 
   const systemPrompt = buildSalesSystemPrompt(catalogModels, dollarRate);
   const base = String(provider.baseUrl || '').trim().replace(/\/$/, '');
   const apiKey = String(provider.apiKey || '').trim();
   const chatModel = resolveChatModel(provider);
-  if (!base || !apiKey || !chatModel) return { ok: false };
+  if (!base || !apiKey || !chatModel) {
+    return { ok: false, error: 'incomplete provider config' };
+  }
 
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = ctrl && typeof setTimeout === 'function'
@@ -75,7 +90,14 @@ export async function askSalesAgent({
         }),
         ...(ctrl ? { signal: ctrl.signal } : {}),
       });
-      if (!res || res.status < 200 || res.status >= 300) return { ok: false };
+      if (!res || res.status < 200 || res.status >= 300) {
+        const status = res ? res.status : 0;
+        let snippet = '';
+        if (res && typeof res.text === 'function') {
+          try { snippet = sanitizeErrorText(await res.text(), [apiKey]); } catch {}
+        }
+        return { ok: false, error: snippet ? `HTTP ${status}: ${snippet}` : `HTTP ${status}` };
+      }
       const data = await res.json();
       const parts = data?.candidates?.[0]?.content?.parts || [];
       reply = parts.map((p) => p.text || '').join('').trim();
@@ -97,15 +119,25 @@ export async function askSalesAgent({
         }),
         ...(ctrl ? { signal: ctrl.signal } : {}),
       });
-      if (!res || res.status < 200 || res.status >= 300) return { ok: false };
+      if (!res || res.status < 200 || res.status >= 300) {
+        const status = res ? res.status : 0;
+        let snippet = '';
+        if (res && typeof res.text === 'function') {
+          try { snippet = sanitizeErrorText(await res.text(), [apiKey]); } catch {}
+        }
+        return { ok: false, error: snippet ? `HTTP ${status}: ${snippet}` : `HTTP ${status}` };
+      }
       const data = await res.json();
-      reply = String(data?.choices?.[0]?.message?.content || '').trim();
+      reply = extractOpenAiReply(data);
     }
 
-    if (!reply) return { ok: false };
+    if (!reply) return { ok: false, error: `empty reply from ${chatModel}` };
     return { ok: true, reply };
-  } catch {
-    return { ok: false };
+  } catch (err) {
+    return {
+      ok: false,
+      error: sanitizeErrorText(err && err.message ? err.message : 'fetch failed', [apiKey]),
+    };
   } finally {
     if (timer) clearTimeout(timer);
   }

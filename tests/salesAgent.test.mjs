@@ -66,17 +66,35 @@ test('salesAgent: askSalesAgent supports openai_compat and handles errors/manus 
   });
   assert.deepEqual(openaiRes, { ok: true, reply: 'شعبه تهران اتوبان آزادگان است.' });
 
+  const openaiArrRes = await askSalesAgent({
+    provider: {
+      kind: 'openai_compat',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      model: 'openai/gpt-4o-mini',
+      apiKey: 'sk-or-test',
+    },
+    question: 'سلام',
+    fetchImpl: async () => ({
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: [{ type: 'text', text: 'سلام وقت بخیر!' }] } }] }),
+    }),
+  });
+  assert.deepEqual(openaiArrRes, { ok: true, reply: 'سلام وقت بخیر!' });
+
   const manusRes = await askSalesAgent({
     provider: { kind: 'manus', baseUrl: 'https://api.manus.ai/v1', model: 'manus-1.6-lite', apiKey: 'm' },
     question: 'سلام',
     fetchImpl: async () => ({ status: 200 }),
   });
-  assert.deepEqual(manusRes, { ok: false });
+  assert.equal(manusRes.ok, false);
+  assert.match(manusRes.error, /unsupported/);
 
   const errRes = await askSalesAgent({
-    provider: { kind: 'gemini', baseUrl: 'https://example.com', model: 'gemini-2.5-flash', apiKey: 'k' },
+    provider: { kind: 'gemini', baseUrl: 'https://example.com', model: 'gemini-2.5-flash', apiKey: 'AIzaSecret123456' },
     question: 'سلام',
-    fetchImpl: async () => { throw new Error('timeout'); },
+    fetchImpl: async () => { throw new Error('timeout AIzaSecret123456'); },
   });
-  assert.deepEqual(errRes, { ok: false });
+  assert.equal(errRes.ok, false);
+  assert.match(errRes.error, /timeout/);
+  assert.doesNotMatch(errRes.error, /AIzaSecret123456/);
 });
