@@ -27,7 +27,7 @@ import {
   mergeSofaFileIds,
   planForwardedChannelPost,
 } from '../lib/catalog.js';
-import { validateBaseUrl, validateProvider, maskKey } from '../lib/providers.js';
+import { validateBaseUrl, validateProvider, suggestedModelsForPreset, maskKey } from '../lib/providers.js';
 import { manusKeyPool, usableKeys, formatTehranClock } from '../lib/rotation.js';
 import { parseSetWorkerArgs } from '../lib/jobs.js';
 import { queueAndDispatchRender } from '../lib/renderDispatch.js';
@@ -176,11 +176,27 @@ export default async function (message) {
     draft.baseUrl = String(nextBase).trim();
     await setProviderDraft(from.id, draft);
     await setUserState(from.id, 'admin_provider_model');
-    await api.sendMessage({
-      chat_id: chat.id,
-      text: `مدل را بفرست (پیش‌فرض: ${draft.model || '—'}).\nاگه همین پیش‌فرض خوبه، «همین» رو بفرست.`,
-      reply_markup: cancelOnlyKeyboard(),
-    });
+    const suggestions = suggestedModelsForPreset(draft.preset, draft.roles);
+    if (suggestions.length > 0) {
+      const rows = suggestions.map((m, idx) => [
+        { text: `✨ ${m}`, callback_data: `pick_model:${idx}` },
+      ]);
+      rows.push([
+        { text: '✅ همین', callback_data: 'keep_model' },
+        { text: '❌ لغو', callback_data: 'admin:cancel' },
+      ]);
+      await api.sendMessage({
+        chat_id: chat.id,
+        text: `مدل را انتخاب کن یا دستی بفرست (پیش‌فرض: ${draft.model || '—'}):`,
+        reply_markup: { inline_keyboard: rows },
+      });
+    } else {
+      await api.sendMessage({
+        chat_id: chat.id,
+        text: `مدل را بفرست (پیش‌فرض: ${draft.model || '—'}).\nاگه همین پیش‌فرض خوبه، «همین» رو بفرست.`,
+        reply_markup: cancelOnlyKeyboard(),
+      });
+    }
     return;
   }
   if (isAdmin && user.state === 'admin_provider_model') {

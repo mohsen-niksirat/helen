@@ -27,7 +27,16 @@ import {
   ADMIN_ID,
 } from '../lib/db.js';
 import { uniqueModels } from '../lib/catalog.js';
-import { PRESETS, createProviderDraft, maskKey, hasProviderRole, validateProvider, testProvider, providerSummary } from '../lib/providers.js';
+import {
+  PRESETS,
+  createProviderDraft,
+  suggestedModelsForPreset,
+  maskKey,
+  hasProviderRole,
+  validateProvider,
+  testProvider,
+  providerSummary,
+} from '../lib/providers.js';
 import { manusKeyPool, usableKeys, formatTehranClock } from '../lib/rotation.js';
 import { queueAndDispatchRender } from '../lib/renderDispatch.js';
 import { TEXTS } from '../lib/texts.js';
@@ -222,7 +231,7 @@ export default async function (query) {
       );
     } else {
       await edit(
-        `ارائه‌دهنده: ${preset.name}\nBase URL پیش‌فرض: ${preset.baseUrl}\nمدل پیش‌فرض: ${preset.model}\n\n` +
+        `ارائه‌دهنده: ${preset.name}\nBase URL پیش‌فرض: ${draft.baseUrl}\nمدل پیش‌فرض: ${draft.model}\n\n` +
           `اگه همین‌ها خوبه، «همین» رو بزن؛ وگرنه Base URL جدید رو بفرست.`,
         { inline_keyboard: [[{ text: '✅ همین', callback_data: 'keep_base' }]] },
       );
@@ -238,9 +247,39 @@ export default async function (query) {
       return;
     }
     await setUserState(from.id, 'admin_provider_model');
+    const suggestions = suggestedModelsForPreset(draft.preset, draft.roles);
+    const rows = suggestions.map((m, idx) => [
+      { text: `✨ ${m}`, callback_data: `pick_model:${idx}` },
+    ]);
+    rows.push([
+      { text: '✅ همین', callback_data: 'keep_model' },
+      { text: '❌ لغو', callback_data: 'admin:cancel' },
+    ]);
     await edit(
-      `مدل را بفرست (پیش‌فرض: ${draft.model || '—'}).\nاگه همین پیش‌فرض خوبه، «همین» رو بزن.`,
-      { inline_keyboard: [[{ text: '✅ همین', callback_data: 'keep_model' }]] },
+      `مدل را انتخاب کن یا دستی بفرست (پیش‌فرض: ${draft.model || '—'}):`,
+      { inline_keyboard: rows },
+    );
+    return;
+  }
+
+  if (data.startsWith('pick_model:')) {
+    const draft = await getProviderDraft(from.id);
+    if (!draft) {
+      await setUserState(from.id, 'idle');
+      await edit('پیش‌نویس منقضی شده؛ دوباره از پنل ادمین شروع کن.', backToAdminKeyboard());
+      return;
+    }
+    const idx = Number(data.split(':')[1]);
+    const suggestions = suggestedModelsForPreset(draft.preset, draft.roles);
+    const chosen = suggestions[idx];
+    if (chosen) {
+      draft.model = chosen;
+      await setProviderDraft(from.id, draft);
+    }
+    await setUserState(from.id, 'admin_provider_key');
+    await edit(
+      `مدل انتخاب شد: ${draft.model}\n\nحالا کلید API را بفرست 🔑\nپیام تو بعد از خواندن حذف می‌شود و کلید هیچ‌جا نمایش داده نمی‌شود.`,
+      { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
     );
     return;
   }

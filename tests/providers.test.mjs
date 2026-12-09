@@ -4,6 +4,7 @@ import {
   PRESETS, createProviderDraft, maskKey, validateBaseUrl, validateProvider, providerSummary,
   buildGeminiBody, buildOpenAiFields, testProvider,
   providerRoles, filterProvidersByRole, removeRoleFromProvider, reorderProviderUp, toggleRoleOnProvider,
+  defaultModelForPreset, suggestedModelsForPreset,
 } from '../tgcloud/lib/providers.js';
 
 test('providers: preset defaults', () => {
@@ -194,4 +195,17 @@ test('providers: roles, per-role deletion, and priority move-up', () => {
   const t3 = toggleRoleOnProvider(t2, 'chat');
   assert.deepEqual(t3.roles, []);
   assert.deepEqual(providerRoles(t3), []);
+});
+
+test('providers: role-aware defaultModelForPreset and suggestedModelsForPreset', () => {
+  assert.equal(defaultModelForPreset('gemini', ['chat']), 'gemini-2.5-flash');
+  assert.equal(defaultModelForPreset('gemini', ['image']), 'gemini-2.5-flash-image');
+  assert.equal(defaultModelForPreset('gemini', ['image', 'chat']), 'gemini-2.5-flash-image');
+  assert.equal(defaultModelForPreset('openai', ['chat']), 'gpt-4o-mini');
+  assert.equal(defaultModelForPreset('openrouter', ['chat']), 'deepseek/deepseek-chat-v3-0324:free');
+  assert.equal(defaultModelForPreset('manus', ['image']), 'manus-1.6-lite');
+
+  assert.ok(suggestedModelsForPreset('gemini', ['chat']).includes('gemini-2.5-pro'));
+  assert.ok(suggestedModelsForPreset('openrouter', ['chat']).includes('openai/gpt-4o-mini'));
+  assert.deepEqual(suggestedModelsForPreset('custom', ['chat']), []);
 });

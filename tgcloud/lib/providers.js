@@ -111,6 +111,38 @@ export function reorderProviderUp(providers, id, role) {
   return normalized;
 }
 
+export const MODEL_SUGGESTIONS = {
+  gemini: {
+    image: ['gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'],
+    chat: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+  },
+  openai: {
+    image: ['gpt-image-1', 'dall-e-3'],
+    chat: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
+  },
+  openrouter: {
+    image: ['google/gemini-2.5-flash-image', 'openai/gpt-image-1'],
+    chat: ['deepseek/deepseek-chat-v3-0324:free', 'google/gemini-2.5-flash', 'openai/gpt-4o-mini'],
+  },
+  manus: {
+    image: ['manus-1.6-lite', 'manus-1.6'],
+    chat: ['manus-1.6-lite'],
+  },
+};
+
+export function suggestedModelsForPreset(presetId, roles) {
+  const entry = MODEL_SUGGESTIONS[presetId];
+  if (!entry) return [];
+  const isChatOnly = Array.isArray(roles) && roles.includes('chat') && !roles.includes('image');
+  return isChatOnly ? (entry.chat || []) : (entry.image || []);
+}
+
+export function defaultModelForPreset(presetId, roles) {
+  const list = suggestedModelsForPreset(presetId, roles);
+  if (list.length > 0) return list[0];
+  return PRESETS[presetId]?.model || '';
+}
+
 export function createProviderDraft(
   presetId,
   suffix = Math.random().toString(36).slice(2, 6),
@@ -118,15 +150,16 @@ export function createProviderDraft(
 ) {
   const preset = PRESETS[presetId];
   if (!preset) return null;
+  const resolvedRoles = Array.isArray(roles) && roles.length ? roles : ['image', 'chat'];
   return {
     id: `${presetId}-${Date.now()}-${suffix}`,
     preset: presetId,
     name: preset.name,
     kind: preset.kind,
     baseUrl: preset.baseUrl,
-    model: preset.model,
+    model: defaultModelForPreset(presetId, resolvedRoles),
     apiKey: '',
-    roles: Array.isArray(roles) && roles.length ? roles : ['image', 'chat'],
+    roles: resolvedRoles,
   };
 }
 
