@@ -7,6 +7,7 @@ import { uniqueModels, claimMediaGroupWith } from './catalog.js';
 import { isJobActive, ACTIVE_JOB_TTL_SEC, nowSec } from './jobs.js';
 import {
   hasProviderRole,
+  toggleRoleOnProvider,
   sortProviders,
   filterProvidersByRole,
   removeRoleFromProvider,
@@ -191,6 +192,22 @@ export async function moveProviderUp(id, role) {
     await saveProvider(p);
   }
   return true;
+}
+
+export async function toggleProviderRole(id, role) {
+  const cfg = await getProvider(id);
+  if (!cfg) return null;
+  const updated = toggleRoleOnProvider(cfg, role);
+  await saveProvider(updated);
+  if (role === 'image' && !updated.roles.includes('image')) {
+    const active = await getSetting('active_provider');
+    if (active === id) await setSetting('active_provider', null);
+  }
+  if (role === 'chat' && !updated.roles.includes('chat')) {
+    const activeChat = await getSetting('active_chat_provider_id');
+    if (activeChat === id) await setSetting('active_chat_provider_id', null);
+  }
+  return updated;
 }
 
 export async function getActiveProvider() {

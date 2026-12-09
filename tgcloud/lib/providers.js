@@ -69,11 +69,17 @@ export function validateBaseUrl(baseUrl) {
 }
 
 export function providerRoles(p) {
-  return Array.isArray(p?.roles) && p.roles.length ? p.roles : ['image', 'chat'];
+  return Array.isArray(p?.roles) ? p.roles : ['image', 'chat'];
 }
 
 export function hasProviderRole(p, role) {
   return providerRoles(p).includes(role);
+}
+
+export function toggleRoleOnProvider(p, role) {
+  const cur = providerRoles(p);
+  const next = cur.includes(role) ? cur.filter((r) => r !== role) : [...cur, role];
+  return { ...p, roles: next };
 }
 
 export function sortProviders(providers) {

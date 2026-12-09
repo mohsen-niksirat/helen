@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   PRESETS, createProviderDraft, maskKey, validateBaseUrl, validateProvider, providerSummary,
   buildGeminiBody, buildOpenAiFields, testProvider,
-  providerRoles, filterProvidersByRole, removeRoleFromProvider, reorderProviderUp,
+  providerRoles, filterProvidersByRole, removeRoleFromProvider, reorderProviderUp, toggleRoleOnProvider,
 } from '../tgcloud/lib/providers.js';
 
 test('providers: preset defaults', () => {
@@ -154,6 +154,7 @@ test('providers: multiple keys for the same provider get unique ids within 64-by
   assert.ok(Buffer.byteLength(`admin_use_chat:${or1.id}`, 'utf8') <= 64);
   assert.ok(Buffer.byteLength(`admin_up:image:${or1.id}`, 'utf8') <= 64);
   assert.ok(Buffer.byteLength(`admin_del_role:image:${or1.id}`, 'utf8') <= 64);
+  assert.ok(Buffer.byteLength(`admin_tog:image:${or1.id}`, 'utf8') <= 64);
 });
 
 test('providers: roles, per-role deletion, and priority move-up', () => {
@@ -184,4 +185,13 @@ test('providers: roles, per-role deletion, and priority move-up', () => {
   assert.deepEqual(filterProvidersByRole(reordered, 'image').map((p) => p.id), ['legacy-1', 'manus-2', 'manus-1']);
   // Moving the top item returns null
   assert.equal(reorderProviderUp(reordered, 'legacy-1', 'image'), null);
+
+  // toggleRoleOnProvider adds/removes roles without deleting record (even empty roles stays [])
+  const t1 = toggleRoleOnProvider(imgOnly, 'chat');
+  assert.deepEqual(t1.roles, ['image', 'chat']);
+  const t2 = toggleRoleOnProvider(t1, 'image');
+  assert.deepEqual(t2.roles, ['chat']);
+  const t3 = toggleRoleOnProvider(t2, 'chat');
+  assert.deepEqual(t3.roles, []);
+  assert.deepEqual(providerRoles(t3), []);
 });

@@ -17,6 +17,7 @@ import {
   removeProvider,
   removeProviderFromRole,
   moveProviderUp,
+  toggleProviderRole,
   getExchangeRate,
   getUserActiveJob,
   getJobById,
@@ -26,7 +27,7 @@ import {
   ADMIN_ID,
 } from '../lib/db.js';
 import { uniqueModels } from '../lib/catalog.js';
-import { PRESETS, createProviderDraft, maskKey, validateProvider, testProvider, providerSummary } from '../lib/providers.js';
+import { PRESETS, createProviderDraft, maskKey, hasProviderRole, validateProvider, testProvider, providerSummary } from '../lib/providers.js';
 import { manusKeyPool, usableKeys, formatTehranClock } from '../lib/rotation.js';
 import { queueAndDispatchRender } from '../lib/renderDispatch.js';
 import { TEXTS } from '../lib/texts.js';
@@ -48,9 +49,17 @@ export default async function (query) {
   const chatId = message.chat.id;
   const messageId = message.message_id;
 
-  try {
-    await api.answerCallbackQuery({ callback_query_id: query.id });
-  } catch {}
+  const toastPrefixes = ['admin_use:', 'admin_use_img:', 'admin_use_chat:', 'admin_up:', 'admin_del_role:', 'admin_tog:', 'admin_del:'];
+  const answer = async (text = '') => {
+    try {
+      await api.answerCallbackQuery(
+        text ? { callback_query_id: query.id, text } : { callback_query_id: query.id },
+      );
+    } catch {}
+  };
+  if (!toastPrefixes.some((p) => data.startsWith(p))) {
+    await answer();
+  }
 
   const { user } = await getOrCreateUser(from);
   const isAdmin = user.isAdmin || from.id === ADMIN_ID;
@@ -314,6 +323,7 @@ export default async function (query) {
         inline_keyboard: [
           [{ text: '🎨 کلیدهای تولید عکس', callback_data: 'admin:list_img' }],
           [{ text: '💬 کلیدهای چت فروشنده', callback_data: 'admin:list_chat' }],
+          [{ text: '🔑 همه‌ی کلیدها (تغییر بخش)', callback_data: 'admin:list_all' }],
           [{ text: '⬅️ بازگشت', callback_data: 'm:admin' }],
         ],
       },
@@ -357,6 +367,30 @@ export default async function (query) {
     await edit(`${title}:\n` + lines.join('\n'), { inline_keyboard: rows });
   };
 
+  const renderAllList = async () => {
+    const providers = await listProviders();
+    if (providers.length === 0) {
+      await edit('🔑 همه‌ی کلیدها\n\nهنوز ارائه‌دهنده‌ای اضافه نشده.', {
+        inline_keyboard: [[{ text: '⬅️ بازگشت', callback_data: 'admin:list' }]],
+      });
+      return;
+    }
+    const lines = [];
+    const rows = [];
+    for (const p of providers) {
+      const hasImg = hasProviderRole(p, 'image');
+      const hasChat = hasProviderRole(p, 'chat');
+      lines.push(`• ${p.name} — ${p.model} — ${maskKey(p.apiKey)}`);
+      rows.push([
+        { text: `🎨 عکس ${hasImg ? '✅' : '❌'}`, callback_data: `admin_tog:image:${p.id}` },
+        { text: `💬 چت ${hasChat ? '✅' : '❌'}`, callback_data: `admin_tog:chat:${p.id}` },
+        { text: '🗑', callback_data: `admin_del:${p.id}` },
+      ]);
+    }
+    rows.push([{ text: '⬅️ بازگشت', callback_data: 'admin:list' }]);
+    await edit('🔑 همه‌ی کلیدها (تغییر بخش):\n' + lines.join('\n'), { inline_keyboard: rows });
+  };
+
   if (data === 'admin:list_img') {
     await renderRoleList('image');
     return;
@@ -367,41 +401,56 @@ export default async function (query) {
     return;
   }
 
+  if (data === 'admin:list_all') {
+    await renderAllList();
+    return;
+  }
+
   if (data.startsWith('admin_up:')) {
     const [, role, id] = data.split(':');
-    await moveProviderUp(id, role);
-    await renderRoleList(role === 'chat' ? 'chat' : 'image');
+    const r = role === 'chat' ? 'chat' : 'image';
+    await moveProviderUp(id, r);
+    await answer('اولویت بروزرسانی شد ⬆️');
+    await renderRoleList(r);
     return;
   }
 
   if (data.startsWith('admin_del_role:')) {
     const [, role, id] = data.split(':');
-    await removeProviderFromRole(id, role);
-    await renderRoleList(role === 'chat' ? 'chat' : 'image');
+    const r = role === 'chat' ? 'chat' : 'image';
+    await removeProviderFromRole(id, r);
+    await answer('از این بخش حذف شد 🗑');
+    await renderRoleList(r);
+    return;
+  }
+
+  if (data.startsWith('admin_tog:')) {
+    const [, role, id] = data.split(':');
+    const r = role === 'chat' ? 'chat' : 'image';
+    await toggleProviderRole(id, r);
+    await answer('تغییر بخش ذخیره شد ✅');
+    await renderAllList();
     return;
   }
 
   if (data.startsWith('admin_use:') || data.startsWith('admin_use_img:')) {
     const ok = await setActiveProvider(data.split(':')[1]);
-    await edit(
-      ok ? 'ارائه‌دهنده‌ی عکس فعال شد 🎨✅' : 'پیدا نشد.',
-      adminKeyboard(await getActiveProvider()),
-    );
+    await answer(ok ? 'ارائه‌دهنده‌ی عکس فعال شد 🎨✅' : 'پیدا نشد.');
+    await renderRoleList('image');
     return;
   }
 
   if (data.startsWith('admin_use_chat:')) {
     const ok = await setActiveChatProvider(data.split(':')[1]);
-    await edit(
-      ok ? 'ارائه‌دهنده‌ی چت (فروشنده) فعال شد 💬✅' : 'پیدا نشد.',
-      adminKeyboard(await getActiveProvider()),
-    );
+    await answer(ok ? 'ارائه‌دهنده‌ی چت فعال شد 💬✅' : 'پیدا نشد.');
+    await renderRoleList('chat');
     return;
   }
 
   if (data.startsWith('admin_del:')) {
     await removeProvider(data.split(':')[1]);
-    await edit('ارائه‌دهنده حذف شد 🗑', adminKeyboard(await getActiveProvider()));
+    await answer('ارائه‌دهنده حذف شد 🗑');
+    await renderAllList();
     return;
   }
 
