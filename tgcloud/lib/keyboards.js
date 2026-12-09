@@ -25,10 +25,20 @@ export function mainReplyKeyboard(isAdmin = false) {
   };
 }
 
-export function modelsListKeyboard(models) {
-  const keyboard = models.map((m) => [
+export function modelsListKeyboard(models, page = 0, pageSize = 8) {
+  const totalPages = Math.max(1, Math.ceil(models.length / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const slice = models.slice(safePage * pageSize, (safePage + 1) * pageSize);
+  const keyboard = slice.map((m) => [
     { text: `🛋 ${m.nameFa}`, callback_data: `model:${m.key}` },
   ]);
+  if (totalPages > 1) {
+    const nav = [];
+    if (safePage > 0) nav.push({ text: '⬅️ قبلی', callback_data: `models_page:${safePage - 1}` });
+    nav.push({ text: `صفحه ${safePage + 1}/${totalPages}`, callback_data: 'noop' });
+    if (safePage < totalPages - 1) nav.push({ text: 'بعدی ➡️', callback_data: `models_page:${safePage + 1}` });
+    keyboard.push(nav);
+  }
   keyboard.push([{ text: '🏠 منوی اصلی', callback_data: 'm:menu' }]);
   return { inline_keyboard: keyboard };
 }

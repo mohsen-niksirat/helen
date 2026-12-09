@@ -7,14 +7,17 @@ import {
 } from '../tgcloud/lib/catalog.js';
 import { BY_MESSAGE_ID } from '../tgcloud/lib/seed_data.js';
 
-test('catalog: 8 unique models, 65 message ids', () => {
+test('catalog: includes base 8 models and expanded Helen Web catalog', () => {
   const models = uniqueModels();
-  assert.equal(models.length, 8);
-  assert.equal(Object.keys(BY_MESSAGE_ID).length, 65);
-  assert.deepEqual(models.map((m) => m.key), [
+  assert.ok(models.length >= 60);
+  assert.ok(Object.keys(BY_MESSAGE_ID).length >= 140);
+  const keys = new Set(models.map((m) => m.key));
+  for (const k of [
     'mehragin', 'nadia', 'combo-queen-french', 'carlo',
     'combo-queen-chester', 'two-sofa-set-8', 'zhino', 'bedoon-taj',
-  ]);
+  ]) {
+    assert.ok(keys.has(k), `missing base model ${k}`);
+  }
 });
 
 test('catalog: every album member maps to its model', () => {
@@ -129,6 +132,17 @@ test('catalog: claimMediaGroupWith grants atomic lock to exactly 1 of 5 concurre
   assert.equal(results.filter(Boolean).length, 1);
   assert.equal(results.filter((r) => !r).length, 4);
 
-  // Graceful fallback when db.run mock omits `changes`
-  assert.equal(await claimMediaGroupWith(async () => ({}), 65807806, 'mg-2'), true);
+  // When db.run omits `changes` (tgcloud driver), readFn token check still grants lock to exactly 1 of 5
+  const kv = new Map();
+  const noChangesExec = async (sql, params) => {
+    const k = params[':k'];
+    if (!kv.has(k)) kv.set(k, params[':v']);
+    return {};
+  };
+  const readFn = async (k) => kv.get(k) ?? null;
+  const results2 = await Promise.all(
+    [1, 2, 3, 4, 5].map(() => claimMediaGroupWith(noChangesExec, 65807806, 'mg-no-changes', readFn)),
+  );
+  assert.equal(results2.filter(Boolean).length, 1);
+  assert.equal(results2.filter((r) => !r).length, 4);
 });

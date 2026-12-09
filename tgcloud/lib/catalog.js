@@ -145,13 +145,30 @@ export function planForwardedChannelPost(session, { mediaGroupId, hasPhoto, file
 }
 
 // Atomic media-group claim using INSERT OR IGNORE on `settings(key, value)`.
-// `exec` is `(sql, params) => db.run(sql, params)`. Returns true only for the winner.
-export async function claimMediaGroupWith(exec, tgId, mediaGroupId) {
+// `exec` is `(sql, params) => db.run(sql, params)`.
+// `readFn` is `(key) => getSetting(key)` used when the driver omits `.changes`.
+// Returns true only for the winner.
+export async function claimMediaGroupWith(exec, tgId, mediaGroupId, readFn = null) {
   if (!mediaGroupId) return true;
+  const key = `mg:${tgId}:${mediaGroupId}`;
+  const token = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const res = await exec(
     'INSERT OR IGNORE INTO settings (key, value) VALUES (:k, :v)',
-    { ':k': `mg:${tgId}:${mediaGroupId}`, ':v': String(Math.floor(Date.now() / 1000)) },
+    { ':k': key, ':v': token },
   );
-  if (res && typeof res.changes === 'number') return res.changes === 1;
+  const changes =
+    typeof res?.changes === 'number'
+      ? res.changes
+      : typeof res?.rowsAffected === 'number'
+        ? res.rowsAffected
+        : typeof res?.meta?.changes === 'number'
+          ? res.meta.changes
+          : undefined;
+  if (changes === 1) return true;
+  if (changes === 0) return false;
+  if (typeof readFn === 'function') {
+    const val = await readFn(key);
+    return val === token;
+  }
   return true;
 }

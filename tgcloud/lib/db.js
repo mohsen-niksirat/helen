@@ -96,7 +96,12 @@ export async function clearSession(tgId) {
 
 // Atomic media_group_id lock so concurrent album updates only reply once.
 export async function claimMediaGroup(tgId, mediaGroupId) {
-  return claimMediaGroupWith((sqlStr, params) => db.run(sqlStr, params), tgId, mediaGroupId);
+  return claimMediaGroupWith(
+    (sqlStr, params) => db.run(sqlStr, params),
+    tgId,
+    mediaGroupId,
+    (key) => getSetting(key),
+  );
 }
 
 // Admin's in-progress provider form.

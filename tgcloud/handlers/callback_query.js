@@ -72,7 +72,12 @@ export default async function (query) {
     return;
   }
   if (data === 'm:models') {
-    await edit('مدل‌های مبل هلن — یکی رو انتخاب کن 👇', modelsListKeyboard(uniqueModels()));
+    await edit('مدل‌های مبل هلن — یکی رو انتخاب کن 👇', modelsListKeyboard(uniqueModels(), 0));
+    return;
+  }
+  if (data.startsWith('models_page:')) {
+    const page = Number(data.split(':')[1]) || 0;
+    await edit('مدل‌های مبل هلن — یکی رو انتخاب کن 👇', modelsListKeyboard(uniqueModels(), page));
     return;
   }
   if (data === 'm:help') {
@@ -97,6 +102,14 @@ export default async function (query) {
     await setUserState(from.id, 'awaiting_room');
     const rate = await getExchangeRate();
     await edit(formatModelCard(model, rate), modelsListKeyboard(uniqueModels()));
+    const sampleMid = model.telegramMessageId || model.firstId;
+    if (sampleMid) {
+      await api.copyMessage({
+        chat_id: chatId,
+        from_chat_id: '@moble_helen',
+        message_id: sampleMid,
+      }).catch(() => {});
+    }
     await api.sendMessage({ chat_id: chatId, text: TEXTS.askRoom(model.nameFa), parse_mode: 'HTML' });
     return;
   }
