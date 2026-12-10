@@ -131,9 +131,12 @@ export default async function (query) {
   }
 
   // ---- model selection
-  if (data.startsWith('model:')) {
+  if (data.startsWith('model:') || data.startsWith('model_m:')) {
     const allModels = await getAllModels();
-    const model = allModels.find((m) => m.key === data.split(':')[1]);
+    const target = data.split(':')[1];
+    const model = data.startsWith('model_m:')
+      ? (allModels.find((m) => String(m.telegramMessageId || m.firstId) === target) || allModels[Number(target)])
+      : allModels.find((m) => m.key === target);
     if (!model) return;
     const prev = await getSession(from.id);
     const defaultSofaIds = Array.isArray(model.sofaFileIds) ? model.sofaFileIds : [];

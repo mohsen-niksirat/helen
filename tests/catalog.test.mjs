@@ -6,6 +6,7 @@ import {
   mergeSofaFileIds, planForwardedChannelPost, claimMediaGroupWith,
   parseSyncedChannelPost,
 } from '../tgcloud/lib/catalog.js';
+import { modelsListKeyboard } from '../tgcloud/lib/keyboards.js';
 import { BY_MESSAGE_ID } from '../tgcloud/lib/seed_data.js';
 
 test('catalog: includes base 8 models and expanded Helen Web catalog', () => {
@@ -165,4 +166,23 @@ test('catalog: parseSyncedChannelPost extracts model name, priceToman, and teleg
   assert.equal(parsed.telegramMessageId, 1705);
   assert.equal(parsed.priceToman, 420_000_000);
   assert.deepEqual(parsed.sofaFileIds, ['photo-1705']);
+});
+
+test('catalog: every page of modelsListKeyboard has callback_data <= 64 UTF-8 bytes', () => {
+  const models = uniqueModels();
+  const totalPages = Math.ceil(models.length / 10);
+  assert.ok(totalPages >= 3);
+  for (let p = 0; p < totalPages; p++) {
+    const kb = modelsListKeyboard(models, p, 10);
+    for (const row of kb.inline_keyboard) {
+      for (const btn of row) {
+        if (btn.callback_data) {
+          assert.ok(
+            Buffer.byteLength(btn.callback_data, 'utf8') <= 64,
+            `callback_data too long on page ${p}: ${btn.callback_data}`,
+          );
+        }
+      }
+    }
+  }
 });

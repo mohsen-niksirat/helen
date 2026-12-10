@@ -25,13 +25,24 @@ export function mainReplyKeyboard(isAdmin = false) {
   };
 }
 
+const UTF8_ENC = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+
+function utf8ByteLength(str) {
+  if (UTF8_ENC) return UTF8_ENC.encode(str).length;
+  return unescape(encodeURIComponent(str)).length;
+}
+
 export function modelsListKeyboard(models, page = 0, pageSize = 10) {
   const totalPages = Math.max(1, Math.ceil(models.length / pageSize));
   const safePage = Math.max(0, Math.min(page, totalPages - 1));
   const slice = models.slice(safePage * pageSize, (safePage + 1) * pageSize);
-  const keyboard = slice.map((m) => [
-    { text: `🛋 ${m.nameFa}`, callback_data: `model:${m.key}` },
-  ]);
+  const keyboard = slice.map((m, idx) => {
+    const rawCb = `model:${m.key}`;
+    const cb = utf8ByteLength(rawCb) <= 64
+      ? rawCb
+      : `model_m:${m.telegramMessageId || m.firstId || (safePage * pageSize + idx)}`;
+    return [{ text: `🛋 ${m.nameFa}`, callback_data: cb }];
+  });
   if (totalPages > 1) {
     const nav = [];
     if (safePage > 0) nav.push({ text: '⬅️ قبلی', callback_data: `models_page:${safePage - 1}` });
