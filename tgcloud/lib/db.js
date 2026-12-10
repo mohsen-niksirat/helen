@@ -387,6 +387,21 @@ export async function isAdminUser(tgId) {
   return list.includes(id);
 }
 
+// ---------------------------------------------------------------- key policy
+
+export async function getKeyPolicy(role) {
+  const key = role === 'chat' ? 'chat_key_policy' : 'image_key_policy';
+  const val = await getSetting(key);
+  return val === 'rotate' ? 'rotate' : 'drain';
+}
+
+export async function setKeyPolicy(role, policy) {
+  const key = role === 'chat' ? 'chat_key_policy' : 'image_key_policy';
+  const next = policy === 'rotate' ? 'rotate' : 'drain';
+  await setSetting(key, next);
+  return next;
+}
+
 // ---------------------------------------------------------------- models seed
 
 let isDbSeeded = false;

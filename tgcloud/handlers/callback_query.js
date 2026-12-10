@@ -24,6 +24,8 @@ import {
   getExtraAdmins,
   removeExtraAdmin,
   isAdminUser,
+  getKeyPolicy,
+  setKeyPolicy,
   getUserActiveJob,
   getJobById,
   listRecentLogs,
@@ -241,14 +243,14 @@ export default async function (query) {
     return;
   }
 
-  if (data.startsWith('admin_add_role:')) {
+  if (data.startsWith('admin_add_role:') || data.startsWith('admin_add_direct:')) {
     const roleChoice = data.split(':')[1];
     const roles = roleChoice === 'image' ? ['image'] : roleChoice === 'chat' ? ['chat'] : ['image', 'chat'];
     await setProviderDraft(from.id, { roles });
     const rows = Object.entries(PRESETS).map(([id, p]) => [
       { text: `${p.name} — ${p.hint}`, callback_data: `preset:${id}` },
     ]);
-    rows.push([{ text: '⬅️ بازگشت', callback_data: 'admin:add' }]);
+    rows.push([{ text: '⬅️ بازگشت', callback_data: data.startsWith('admin_add_direct:') ? (roleChoice === 'chat' ? 'admin:list_chat' : 'admin:list_img') : 'admin:add' }]);
     await edit(
       'کدوم ارائه‌دهنده رو اضافه کنم؟\nپیش‌فرض‌ها فقط کلید می‌خوان؛ کاستوم هر سه فیلد رو می‌خواد.',
       { inline_keyboard: rows },
@@ -416,10 +418,16 @@ export default async function (query) {
     const activeId = role === 'image'
       ? (await getActiveProvider())?.id
       : (await getActiveChatProvider())?.id;
+    const policy = await getKeyPolicy(role);
+    const policyLabel = policy === 'rotate' ? '🔀 چرخشی' : '🔄 اول به آخر';
     const title = role === 'image' ? '🎨 کلیدهای تولید عکس' : '💬 کلیدهای چت فروشنده';
+    const actionRows = [
+      [{ text: '➕ افزودن کلید به این بخش', callback_data: `admin_add_direct:${role}` }],
+      [{ text: `سیاست: ${policyLabel}`, callback_data: `admin_pol:${role}` }],
+    ];
     if (providers.length === 0) {
-      await edit(`${title}\n\nهنوز کلیدی برای این بخش اضافه نشده.`, {
-        inline_keyboard: [[{ text: '⬅️ بازگشت', callback_data: 'admin:list' }]],
+      await edit(`${title}\nسیاست فعلی: ${policyLabel}\n\nهنوز کلیدی برای این بخش اضافه نشده.`, {
+        inline_keyboard: [...actionRows, [{ text: '⬅️ بازگشت', callback_data: 'admin:list' }]],
       });
       return;
     }
@@ -443,9 +451,18 @@ export default async function (query) {
         { text: '🗑 حذف', callback_data: `admin_del_role:${role}:${p.id}` },
       ]);
     }
-    rows.push([{ text: '⬅️ بازگشت', callback_data: 'admin:list' }]);
-    await edit(`${title}:\n` + lines.join('\n'), { inline_keyboard: rows });
+    rows.push(...actionRows, [{ text: '⬅️ بازگشت', callback_data: 'admin:list' }]);
+    await edit(`${title}\nسیاست فعلی: ${policyLabel}\n\n` + lines.join('\n'), { inline_keyboard: rows });
   };
+
+  if (data.startsWith('admin_pol:')) {
+    const role = data.split(':')[1] === 'chat' ? 'chat' : 'image';
+    const cur = await getKeyPolicy(role);
+    const next = await setKeyPolicy(role, cur === 'drain' ? 'rotate' : 'drain');
+    await answer(next === 'rotate' ? 'سیاست روی چرخشی تنظیم شد 🔀' : 'سیاست روی اول به آخر تنظیم شد 🔄');
+    await renderRoleList(role);
+    return;
+  }
 
   const renderAllList = async () => {
     const providers = await listProviders();
