@@ -20,6 +20,7 @@ import {
   toggleProviderRole,
   getExchangeRate,
   getSalesConfig,
+  getAllModels,
   getUserActiveJob,
   getJobById,
   listRecentLogs,
@@ -94,12 +95,23 @@ export default async function (query) {
     return;
   }
   if (data === 'm:models') {
-    await edit('مدل‌های مبل هلن — یکی رو انتخاب کن 👇', modelsListKeyboard(uniqueModels(), 0));
+    const allModels = await getAllModels();
+    const totalPages = Math.max(1, Math.ceil(allModels.length / 10));
+    await edit(
+      `مدل‌های مبل هلن (صفحه 1 از ${totalPages}) — یکی رو انتخاب کن 👇`,
+      modelsListKeyboard(allModels, 0),
+    );
     return;
   }
   if (data.startsWith('models_page:')) {
-    const page = Number(data.split(':')[1]) || 0;
-    await edit('مدل‌های مبل هلن — یکی رو انتخاب کن 👇', modelsListKeyboard(uniqueModels(), page));
+    const allModels = await getAllModels();
+    const totalPages = Math.max(1, Math.ceil(allModels.length / 10));
+    const reqPage = Number(data.split(':')[1]) || 0;
+    const safePage = Math.max(0, Math.min(reqPage, totalPages - 1));
+    await edit(
+      `مدل‌های مبل هلن (صفحه ${safePage + 1} از ${totalPages}) — یکی رو انتخاب کن 👇`,
+      modelsListKeyboard(allModels, safePage),
+    );
     return;
   }
   if (data === 'm:help') {
@@ -117,20 +129,34 @@ export default async function (query) {
 
   // ---- model selection
   if (data.startsWith('model:')) {
-    const model = uniqueModels().find((m) => m.key === data.split(':')[1]);
+    const allModels = await getAllModels();
+    const model = allModels.find((m) => m.key === data.split(':')[1]);
     if (!model) return;
     const prev = await getSession(from.id);
-    await setSession(from.id, { modelKey: model.key, sofaFileIds: prev.sofaFileIds || [], roomFileId: null });
+    const defaultSofaIds = Array.isArray(model.sofaFileIds) ? model.sofaFileIds : [];
+    await setSession(from.id, {
+      modelKey: model.key,
+      sofaFileIds: prev.modelKey === model.key ? (prev.sofaFileIds || defaultSofaIds) : defaultSofaIds,
+      roomFileId: null,
+    });
     await setUserState(from.id, 'awaiting_room');
     const rate = await getExchangeRate();
-    await edit(formatModelCard(model, rate), modelsListKeyboard(uniqueModels()));
-    const sampleMid = model.telegramMessageId || model.firstId;
+    await edit(formatModelCard(model, rate), modelsListKeyboard(allModels, 0));
+    const sampleMid = model.telegramMessageId || model.firstId || (model.messageIds && model.messageIds[0]);
     if (sampleMid) {
-      await api.copyMessage({
-        chat_id: chatId,
-        from_chat_id: '@moble_helen',
-        message_id: sampleMid,
-      }).catch(() => {});
+      try {
+        await api.copyMessage({
+          chat_id: chatId,
+          from_chat_id: '@moble_helen',
+          message_id: sampleMid,
+        });
+      } catch {
+        await api.forwardMessage({
+          chat_id: chatId,
+          from_chat_id: '@moble_helen',
+          message_id: sampleMid,
+        }).catch(() => {});
+      }
     }
     await api.sendMessage({ chat_id: chatId, text: TEXTS.askRoom(model.nameFa), parse_mode: 'HTML' });
     return;
@@ -525,6 +551,15 @@ export default async function (query) {
     await setUserState(from.id, 'admin_sales_notes');
     await edit(
       'توضیحات، قوانین یا نکات فروشگاه را برای حافظه فروشنده بفرست.\nبرای پاک کردن حافظه، «0» یا «-» بفرست.',
+      { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
+    );
+    return;
+  }
+
+  if (data === 'admin:sync_post') {
+    await setUserState(from.id, 'admin_sync_post');
+    await edit(
+      '📢 همگام‌سازی پست کانال:\n\nپست جدید را از کانال @moble_helen به اینجا فوروارد کن تا به ربات (و در صورت تنظیم گیت‌هاب، به وب‌سایت) اضافه شود.',
       { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
     );
     return;

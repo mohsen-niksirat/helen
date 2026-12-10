@@ -4,6 +4,7 @@ import {
   uniqueModels, findByMessageId, findByText,
   mainPriceMillion, installmentMillion, priceBlock,
   mergeSofaFileIds, planForwardedChannelPost, claimMediaGroupWith,
+  parseSyncedChannelPost,
 } from '../tgcloud/lib/catalog.js';
 import { BY_MESSAGE_ID } from '../tgcloud/lib/seed_data.js';
 
@@ -151,4 +152,17 @@ test('catalog: claimMediaGroupWith grants atomic lock to exactly 1 of 5 concurre
   );
   assert.equal(results2.filter(Boolean).length, 1);
   assert.equal(results2.filter((r) => !r).length, 4);
+});
+
+test('catalog: parseSyncedChannelPost extracts model name, priceToman, and telegramMessageId', () => {
+  const parsed = parseSyncedChannelPost({
+    fwdMid: 1705,
+    caption: '🟢( مدل جدید ورساچه )\nست 8 نفره 420 میلیون\nضمانت 3 سال',
+    fileId: 'photo-1705',
+  });
+  assert.equal(parsed.key, 'tg-1705');
+  assert.equal(parsed.nameFa, 'جدید ورساچه');
+  assert.equal(parsed.telegramMessageId, 1705);
+  assert.equal(parsed.priceToman, 420_000_000);
+  assert.deepEqual(parsed.sofaFileIds, ['photo-1705']);
 });

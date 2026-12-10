@@ -16,6 +16,10 @@ import {
   setExchangeRate,
   getSalesConfig,
   setSalesConfig,
+  getAllModels,
+  addCustomModel,
+  getGithubToken,
+  setGithubToken,
   setWorkerConfig,
   getUserActiveJob,
   listProviders,
@@ -28,6 +32,7 @@ import {
   findByText,
   mergeSofaFileIds,
   planForwardedChannelPost,
+  parseSyncedChannelPost,
 } from '../lib/catalog.js';
 import { validateBaseUrl, validateProvider, suggestedModelsForPreset, maskKey } from '../lib/providers.js';
 import { manusKeyPool, usableKeys, formatTehranClock } from '../lib/rotation.js';
@@ -109,10 +114,12 @@ export default async function (message) {
   }
 
   if (text === '/models' || text === '🛋 لیست مدل‌ها') {
+    const allModels = await getAllModels();
+    const totalPages = Math.max(1, Math.ceil(allModels.length / 10));
     await api.sendMessage({
       chat_id: chat.id,
-      text: 'مدل‌های مبل هلن — یکی رو انتخاب کن 👇',
-      reply_markup: modelsListKeyboard(uniqueModels()),
+      text: `مدل‌های مبل هلن (صفحه 1 از ${totalPages}) — یکی رو انتخاب کن 👇`,
+      reply_markup: modelsListKeyboard(allModels, 0),
     });
     return;
   }
@@ -154,6 +161,25 @@ export default async function (message) {
       chat_id: chat.id,
       text: `✅ آدرس و کلید ورکر ذخیره شد.\nURL: ${parsed.url}`,
     });
+    return;
+  }
+
+  // ---- /setgithub <token>
+  if (text === '/setgithub' || text.startsWith('/setgithub ')) {
+    if (from.id !== ADMIN_ID) {
+      await api.sendMessage({ chat_id: chat.id, text: TEXTS.adminDenied });
+      return;
+    }
+    try {
+      await api.deleteMessage({ chat_id: chat.id, message_id: message.message_id });
+    } catch {}
+    const token = text.replace(/^\/setgithub\s*/, '').trim();
+    if (!token) {
+      await api.sendMessage({ chat_id: chat.id, text: 'فرمت دستور: /setgithub <GITHUB_TOKEN>' });
+      return;
+    }
+    await setGithubToken(token);
+    await api.sendMessage({ chat_id: chat.id, text: '✅ توکن گیت‌هاب ذخیره شد (برای همگام‌سازی خودکار وب‌سایت).' });
     return;
   }
 
@@ -271,6 +297,69 @@ export default async function (message) {
           [{ text: '❌ لغو', callback_data: 'admin:cancel' }],
         ],
       },
+    });
+    return;
+  }
+  if (isAdmin && user.state === 'admin_sync_post') {
+    const syncMgid = message.media_group_id ? String(message.media_group_id) : null;
+    const syncFwdMid =
+      message.forward_from_message_id ||
+      (message.forward_origin && message.forward_origin.type === 'channel'
+        ? message.forward_origin.message_id
+        : null);
+    if (!syncFwdMid) {
+      await api.sendMessage({
+        chat_id: chat.id,
+        text: 'لطفاً پست را مستقیم از کانال @moble_helen فوروارد کن یا «❌ انصراف» را بزن.',
+        reply_markup: cancelOnlyKeyboard(),
+      });
+      return;
+    }
+    if (syncMgid) {
+      const won = await claimMediaGroup(from.id, `sync:${syncMgid}`);
+      if (!won) return;
+    }
+    const fileId = message.photo && message.photo.length
+      ? message.photo[message.photo.length - 1].file_id
+      : null;
+    const parsed = parseSyncedChannelPost({ fwdMid: syncFwdMid, caption: text, fileId });
+    await addCustomModel(parsed);
+    await setUserState(from.id, 'idle');
+
+    let webStatus = 'وب‌سایت: توکن گیت‌هاب تنظیم نشده (/setgithub).';
+    const ghToken = await getGithubToken();
+    if (ghToken) {
+      try {
+        const res = await fetch('https://api.github.com/repos/mohsen-niksirat/helen-web/dispatches', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${ghToken}`,
+            Accept: 'application/vnd.github+json',
+            'Content-Type': 'application/json',
+            'User-Agent': 'helen-bot',
+          },
+          body: JSON.stringify({
+            event_type: 'new-furniture-post',
+            client_payload: {
+              id: parsed.key,
+              nameFa: parsed.nameFa,
+              priceToman: parsed.priceToman,
+              telegramMessageId: parsed.telegramMessageId,
+              description: text,
+            },
+          }),
+        });
+        webStatus = res && res.status >= 200 && res.status < 300
+          ? 'وب‌سایت: همگام‌سازی GitHub Pages شروع شد 🌐✅'
+          : `وب‌سایت: خطا در ارسال به گیت‌هاب (HTTP ${res ? res.status : 0})`;
+      } catch {
+        webStatus = 'وب‌سایت: خطا در اتصال به گیت‌هاب';
+      }
+    }
+    await api.sendMessage({
+      chat_id: chat.id,
+      text: `✅ مدل «${parsed.nameFa}» به ربات اضافه شد!\n${webStatus}`,
+      reply_markup: adminKeyboard(await getActiveProvider()),
     });
     return;
   }

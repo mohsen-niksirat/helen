@@ -174,3 +174,37 @@ export async function claimMediaGroupWith(exec, tgId, mediaGroupId, readFn = nul
   }
   return true;
 }
+
+const FA_NUM = { '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4', '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9' };
+
+export function parseSyncedChannelPost({ fwdMid, caption = '', fileId = null }) {
+  const mid = Number(fwdMid);
+  if (!mid) return null;
+  const raw = String(caption || '').trim();
+  const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
+  let nameFa = (lines[0] || `مدل ${mid}`)
+    .replace(/[()🟢🟣✅️🛋️✨🔥]/gu, '')
+    .trim()
+    .replace(/^مدل\s+/u, '')
+    .trim();
+  if (nameFa.length > 42) nameFa = nameFa.slice(0, 42).trim();
+  if (!nameFa) nameFa = `مدل ${mid}`;
+
+  const latin = raw.replace(/[۰-۹]/g, (d) => FA_NUM[d]);
+  const priceMatch = latin.match(/(\d{2,4})\s*(?:میلیون|م(?:\s|$|تومان))/);
+  const priceMillion = priceMatch ? Number(priceMatch[1]) : null;
+  const priceToman = priceMillion ? priceMillion * 1_000_000 : null;
+
+  return {
+    key: `tg-${mid}`,
+    nameFa,
+    messageIds: [mid],
+    prices: priceMillion ? { set: priceMillion } : {},
+    priceToman,
+    caption: lines.slice(0, 3).join(' — ').slice(0, 220),
+    link: `https://t.me/moble_helen/${mid}`,
+    firstId: mid,
+    telegramMessageId: mid,
+    sofaFileIds: fileId ? [fileId] : [],
+  };
+}

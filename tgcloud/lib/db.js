@@ -323,6 +323,35 @@ export async function setSalesConfig(patch) {
   return next;
 }
 
+// ---------------------------------------------------------------- custom models & github
+
+export async function getCustomModels() {
+  const list = await getJsonSetting('custom_models', []);
+  return Array.isArray(list) ? list : [];
+}
+
+export async function addCustomModel(model) {
+  if (!model || !model.key) return null;
+  const list = await getCustomModels();
+  const filtered = list.filter((m) => m && m.key !== model.key);
+  const next = [model, ...filtered].slice(0, 100);
+  await setJsonSetting('custom_models', next);
+  return model;
+}
+
+export async function getAllModels() {
+  const custom = await getCustomModels();
+  return uniqueModels([...custom, ...SEED_MODELS]);
+}
+
+export async function getGithubToken() {
+  return (await getSetting('github_token')) || null;
+}
+
+export async function setGithubToken(token) {
+  await setSetting('github_token', token ? String(token).trim() : null);
+}
+
 // ---------------------------------------------------------------- models seed
 
 let isDbSeeded = false;
