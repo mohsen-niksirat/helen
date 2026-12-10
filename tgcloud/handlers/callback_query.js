@@ -49,6 +49,7 @@ import { formatWelcome, formatModelCard, formatContact } from '../lib/formatters
 import {
   mainMenuKeyboard,
   modelsListKeyboard,
+  modelCardNavKeyboard,
   adminKeyboard,
   contactKeyboard,
   backToAdminKeyboard,
@@ -131,12 +132,19 @@ export default async function (query) {
   }
 
   // ---- model selection
-  if (data.startsWith('model:') || data.startsWith('model_m:')) {
+  if (data.startsWith('model:') || data.startsWith('model_m:') || data.startsWith('model_idx:')) {
     const allModels = await getAllModels();
     const target = data.split(':')[1];
-    const model = data.startsWith('model_m:')
-      ? (allModels.find((m) => String(m.telegramMessageId || m.firstId) === target) || allModels[Number(target)])
-      : allModels.find((m) => m.key === target);
+    let idx = -1;
+    if (data.startsWith('model_idx:')) {
+      idx = Number(target);
+    } else if (data.startsWith('model_m:')) {
+      idx = allModels.findIndex((m) => String(m.telegramMessageId || m.firstId) === target);
+      if (idx === -1) idx = Number(target);
+    } else {
+      idx = allModels.findIndex((m) => m.key === target);
+    }
+    const model = allModels[idx];
     if (!model) return;
     const prev = await getSession(from.id);
     const defaultSofaIds = Array.isArray(model.sofaFileIds) ? model.sofaFileIds : [];
@@ -147,7 +155,7 @@ export default async function (query) {
     });
     await setUserState(from.id, 'awaiting_room');
     const rate = await getExchangeRate();
-    await edit(formatModelCard(model, rate), modelsListKeyboard(allModels, 0));
+    await edit(formatModelCard(model, rate), modelCardNavKeyboard(idx, allModels.length, 10));
     const sampleMid = model.telegramMessageId || model.firstId || (model.messageIds && model.messageIds[0]);
     if (sampleMid) {
       try {

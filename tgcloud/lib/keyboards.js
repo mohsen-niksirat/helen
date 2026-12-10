@@ -51,11 +51,33 @@ export function modelsListKeyboard(models, page = 0, pageSize = 10) {
     const nav = [];
     if (safePage > 0) nav.push({ text: '⬅️ قبلی', callback_data: `models_page:${safePage - 1}` });
     nav.push({ text: `صفحه ${safePage + 1}/${totalPages}`, callback_data: 'noop' });
-    if (safePage < totalPages - 1) nav.push({ text: 'بعدی ➡️', callback_data: `models_page:${safePage + 1}` });
+    if (safePage < totalPages - 1) {
+      nav.push({ text: 'بعدی ➡️', callback_data: `models_page:${safePage + 1}` });
+    } else {
+      nav.push({ text: '⏮ صفحه ۱', callback_data: 'models_page:0' });
+    }
     keyboard.push(nav);
   }
   keyboard.push([{ text: '🏠 منوی اصلی', callback_data: 'm:menu' }]);
   return { inline_keyboard: keyboard };
+}
+
+export function modelCardNavKeyboard(index, total, pageSize = 10) {
+  const safeTotal = Math.max(1, total);
+  const safeIdx = ((index % safeTotal) + safeTotal) % safeTotal;
+  const prevIdx = (safeIdx - 1 + safeTotal) % safeTotal;
+  const nextIdx = (safeIdx + 1) % safeTotal;
+  const listPage = Math.floor(safeIdx / pageSize);
+  return {
+    inline_keyboard: [
+      [
+        { text: '⬅️ مدل قبلی', callback_data: `model_idx:${prevIdx}` },
+        { text: 'مدل بعدی ➡️', callback_data: `model_idx:${nextIdx}` },
+      ],
+      [{ text: '📋 بازگشت به لیست', callback_data: `models_page:${listPage}` }],
+      [{ text: '🏠 منوی اصلی', callback_data: 'm:menu' }],
+    ],
+  };
 }
 
 export function afterRenderKeyboard(jobId, modelKey) {

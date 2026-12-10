@@ -6,7 +6,7 @@ import {
   mergeSofaFileIds, planForwardedChannelPost, claimMediaGroupWith,
   parseSyncedChannelPost,
 } from '../tgcloud/lib/catalog.js';
-import { modelsListKeyboard } from '../tgcloud/lib/keyboards.js';
+import { modelsListKeyboard, modelCardNavKeyboard } from '../tgcloud/lib/keyboards.js';
 import { BY_MESSAGE_ID } from '../tgcloud/lib/seed_data.js';
 
 test('catalog: includes base 8 models and expanded Helen Web catalog', () => {
@@ -185,4 +185,13 @@ test('catalog: every page of modelsListKeyboard has callback_data <= 64 UTF-8 by
       }
     }
   }
+  const lastKb = modelsListKeyboard(models, totalPages - 1, 10);
+  const navRow = lastKb.inline_keyboard[lastKb.inline_keyboard.length - 2];
+  assert.equal(navRow[navRow.length - 1].callback_data, 'models_page:0');
+  assert.match(navRow[navRow.length - 1].text, /صفحه ۱/);
+
+  const cardKb = modelCardNavKeyboard(0, models.length, 10);
+  assert.equal(cardKb.inline_keyboard[0][0].callback_data, `model_idx:${models.length - 1}`);
+  assert.equal(cardKb.inline_keyboard[0][1].callback_data, 'model_idx:1');
+  assert.equal(cardKb.inline_keyboard[1][0].callback_data, 'models_page:0');
 });
