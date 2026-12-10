@@ -41,7 +41,10 @@ export function modelsListKeyboard(models, page = 0, pageSize = 10) {
     const cb = utf8ByteLength(rawCb) <= 64
       ? rawCb
       : `model_m:${m.telegramMessageId || m.firstId || (safePage * pageSize + idx)}`;
-    const label = String(m.nameFa || m.title || m.name || m.key || 'مدل مبل').trim() || 'مدل مبل';
+    const rawLabel = String(m.nameFa || m.title || m.name || m.key || 'مدل مبل')
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
+      .trim();
+    const label = rawLabel || 'مدل مبل';
     return [{ text: `🛋 ${label}`, callback_data: cb }];
   });
   if (totalPages > 1) {
