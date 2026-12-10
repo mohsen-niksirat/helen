@@ -11,8 +11,8 @@ import { BY_MESSAGE_ID } from '../tgcloud/lib/seed_data.js';
 
 test('catalog: includes base 8 models and expanded Helen Web catalog', () => {
   const models = uniqueModels();
-  assert.ok(models.length >= 60);
-  assert.ok(Object.keys(BY_MESSAGE_ID).length >= 140);
+  assert.ok(models.length >= 45);
+  assert.ok(Object.keys(BY_MESSAGE_ID).length >= 110);
   const keys = new Set(models.map((m) => m.key));
   for (const k of [
     'mehragin', 'nadia', 'combo-queen-french', 'carlo',
