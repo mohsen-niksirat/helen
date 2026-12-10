@@ -21,6 +21,9 @@ import {
   getExchangeRate,
   getSalesConfig,
   getAllModels,
+  getExtraAdmins,
+  removeExtraAdmin,
+  isAdminUser,
   getUserActiveJob,
   getJobById,
   listRecentLogs,
@@ -60,7 +63,7 @@ export default async function (query) {
   const chatId = message.chat.id;
   const messageId = message.message_id;
 
-  const toastPrefixes = ['admin_use:', 'admin_use_img:', 'admin_use_chat:', 'admin_up:', 'admin_del_role:', 'admin_tog:', 'admin_del:'];
+  const toastPrefixes = ['admin_use:', 'admin_use_img:', 'admin_use_chat:', 'admin_up:', 'admin_del_role:', 'admin_tog:', 'admin_del:', 'admin_del_adm:'];
   const answer = async (text = '') => {
     try {
       await api.answerCallbackQuery(
@@ -73,7 +76,7 @@ export default async function (query) {
   }
 
   const { user } = await getOrCreateUser(from);
-  const isAdmin = user.isAdmin || from.id === ADMIN_ID;
+  const isAdmin = user.isAdmin || (await isAdminUser(from.id));
 
   if (data === 'noop') return;
 
@@ -191,7 +194,7 @@ export default async function (query) {
       sofaFileIds: old.sofaFileIds || [],
       roomFileId: old.roomFileId,
       provider,
-      isAdmin: from.id === ADMIN_ID,
+      isAdmin,
       manusTaskId: manusTaskId || null,
       manusProviderId: manusProviderId || null,
     });
@@ -553,6 +556,41 @@ export default async function (query) {
       'توضیحات، قوانین یا نکات فروشگاه را برای حافظه فروشنده بفرست.\nبرای پاک کردن حافظه، «0» یا «-» بفرست.',
       { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
     );
+    return;
+  }
+
+  const renderAdminsList = async () => {
+    const extras = await getExtraAdmins();
+    const lines = [`• ${ADMIN_ID} (ادمین اصلی 🔒)`];
+    const rows = [];
+    for (const id of extras) {
+      lines.push(`• ${id}`);
+      rows.push([{ text: `🗑 حذف ${id}`, callback_data: `admin_del_adm:${id}` }]);
+    }
+    rows.push([{ text: '➕ افزودن ادمین جدید', callback_data: 'admin:add_adm' }]);
+    rows.push([{ text: '⬅️ بازگشت', callback_data: 'm:admin' }]);
+    await edit(`👥 مدیریت ادمین‌ها:\n\n${lines.join('\n')}`, { inline_keyboard: rows });
+  };
+
+  if (data === 'admin:admins') {
+    await renderAdminsList();
+    return;
+  }
+
+  if (data === 'admin:add_adm') {
+    await setUserState(from.id, 'admin_add_adm');
+    await edit(
+      'آیدی عددی تلگرام ادمین جدید را بفرست (مثلاً 123456789).',
+      { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
+    );
+    return;
+  }
+
+  if (data.startsWith('admin_del_adm:')) {
+    const id = Number(data.split(':')[1]);
+    const removed = await removeExtraAdmin(id);
+    await answer(removed ? 'ادمین حذف شد 🗑' : 'امکان حذف نیست.');
+    await renderAdminsList();
     return;
   }
 

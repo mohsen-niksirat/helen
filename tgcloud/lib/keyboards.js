@@ -84,6 +84,7 @@ export function adminKeyboard(activeProvider) {
       [{ text: '📋 لیست ارائه‌دهنده‌ها', callback_data: 'admin:list' }],
       [{ text: '🧠 حافظه و تنظیمات فروش', callback_data: 'admin:sales_cfg' }],
       [{ text: '📢 همگام‌سازی پست کانال', callback_data: 'admin:sync_post' }],
+      [{ text: '👥 مدیریت ادمین‌ها', callback_data: 'admin:admins' }],
       [{ text: '💵 تنظیم نرخ دلار', callback_data: 'admin:rate' }],
       [{ text: '🧾 درخواست‌های اخیر', callback_data: 'admin:log' }],
       [{ text: '🏠 منوی اصلی', callback_data: 'm:menu' }],

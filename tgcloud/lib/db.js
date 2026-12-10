@@ -352,6 +352,41 @@ export async function setGithubToken(token) {
   await setSetting('github_token', token ? String(token).trim() : null);
 }
 
+// ---------------------------------------------------------------- extra admins
+
+export async function getExtraAdmins() {
+  const list = await getJsonSetting('extra_admins', []);
+  return Array.isArray(list) ? list.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0) : [];
+}
+
+export async function addExtraAdmin(tgId) {
+  const id = Number(tgId);
+  if (!Number.isSafeInteger(id) || id <= 0) return false;
+  if (id === ADMIN_ID) return true;
+  const list = await getExtraAdmins();
+  if (!list.includes(id)) {
+    list.push(id);
+    await setJsonSetting('extra_admins', list);
+  }
+  return true;
+}
+
+export async function removeExtraAdmin(tgId) {
+  const id = Number(tgId);
+  if (!Number.isSafeInteger(id) || id <= 0 || id === ADMIN_ID) return false;
+  const list = await getExtraAdmins();
+  const next = list.filter((x) => x !== id);
+  await setJsonSetting('extra_admins', next);
+  return next.length !== list.length;
+}
+
+export async function isAdminUser(tgId) {
+  const id = Number(tgId);
+  if (id === ADMIN_ID) return true;
+  const list = await getExtraAdmins();
+  return list.includes(id);
+}
+
 // ---------------------------------------------------------------- models seed
 
 let isDbSeeded = false;

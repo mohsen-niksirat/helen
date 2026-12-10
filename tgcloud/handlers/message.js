@@ -20,6 +20,8 @@ import {
   addCustomModel,
   getGithubToken,
   setGithubToken,
+  addExtraAdmin,
+  isAdminUser,
   setWorkerConfig,
   getUserActiveJob,
   listProviders,
@@ -65,7 +67,7 @@ export default async function (message) {
   const text = (message.text || message.caption || '').trim();
 
   const { user } = await getOrCreateUser(from);
-  const isAdmin = user.isAdmin || from.id === ADMIN_ID;
+  const isAdmin = user.isAdmin || (await isAdminUser(from.id));
 
   // ---- cancel
   if (text === '❌ انصراف' || text === '/cancel') {
@@ -136,7 +138,7 @@ export default async function (message) {
 
   // ---- /setworker <url> <secret>
   if (text === '/setworker' || text.startsWith('/setworker ')) {
-    if (from.id !== ADMIN_ID) {
+    if (!isAdmin) {
       await api.sendMessage({ chat_id: chat.id, text: TEXTS.adminDenied });
       return;
     }
@@ -166,7 +168,7 @@ export default async function (message) {
 
   // ---- /setgithub <token>
   if (text === '/setgithub' || text.startsWith('/setgithub ')) {
-    if (from.id !== ADMIN_ID) {
+    if (!isAdmin) {
       await api.sendMessage({ chat_id: chat.id, text: TEXTS.adminDenied });
       return;
     }
@@ -297,6 +299,22 @@ export default async function (message) {
           [{ text: '❌ لغو', callback_data: 'admin:cancel' }],
         ],
       },
+    });
+    return;
+  }
+  if (isAdmin && user.state === 'admin_add_adm') {
+    const raw = toLatinDigits(text).trim();
+    const newId = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(newId) || newId <= 0) {
+      await api.sendMessage({ chat_id: chat.id, text: 'آیدی عددی معتبر نیست؛ یک عدد مثبت بفرست (مثلاً 123456789).' });
+      return;
+    }
+    await addExtraAdmin(newId);
+    await setUserState(from.id, 'idle');
+    await api.sendMessage({
+      chat_id: chat.id,
+      text: `✅ ادمین جدید اضافه شد: ${newId}`,
+      reply_markup: adminKeyboard(await getActiveProvider()),
     });
     return;
   }
@@ -499,7 +517,7 @@ export default async function (message) {
       sofaFileIds: session.sofaFileIds || [],
       roomFileId,
       provider,
-      isAdmin: from.id === ADMIN_ID,
+      isAdmin,
     });
     await setUserState(from.id, 'idle');
     await clearSession(from.id);
@@ -541,7 +559,7 @@ export default async function (message) {
         const humanFallback = 'الان پیام‌تون درست به دستم نرسید؛ لطفاً یک بار دیگه بفرستید تا دقیق راهنمایی‌تون کنم 🙏';
         await api.sendMessage({
           chat_id: chat.id,
-          text: from.id === ADMIN_ID && sales.error
+          text: isAdmin && sales.error
             ? `${humanFallback}\n\nجزئیات فنی [sales_agent]: ${sales.error}`
             : humanFallback,
         });
