@@ -687,6 +687,45 @@ function withManusAgainButton(markup, jobId, manusTaskId) {
   };
 }
 
+async function fetchProductRefPhotosB64(productUrl) {
+  try {
+    const res = await fetch(productUrl, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return [];
+    const html = await res.text();
+    const rawUrls = [];
+    for (const m of html.matchAll(/<img[^>]+src=["']([^"']+)["']/gi)) {
+      if (/\/images\/products\//i.test(m[1])) rawUrls.push(m[1]);
+    }
+    if (rawUrls.length === 0) {
+      const og = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
+      if (og) rawUrls.push(og[1]);
+    }
+    const seen = new Set();
+    const out = [];
+    for (const raw of rawUrls) {
+      let abs;
+      try {
+        abs = new URL(raw, productUrl).href;
+      } catch {
+        continue;
+      }
+      if (seen.has(abs)) continue;
+      seen.add(abs);
+      try {
+        const imgRes = await fetch(abs, { signal: AbortSignal.timeout(10_000) });
+        if (!imgRes.ok) continue;
+        out.push(bytesToBase64(new Uint8Array(await imgRes.arrayBuffer())));
+        if (out.length >= 2) break;
+      } catch {
+        // Skip failed image download.
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 export class RenderWorkflow extends WorkflowEntrypoint {
   async run(event, step) {
     const {
@@ -736,6 +775,13 @@ export class RenderWorkflow extends WorkflowEntrypoint {
             downloadTelegramFileB64(botToken, sofaIds[si]),
           ),
         );
+      }
+
+      if (sofaB64s.length === 0 && resolvedProductUrl) {
+        const refPhotos = await step.do('fetch_product_ref_photos', noRetry, async () =>
+          fetchProductRefPhotosB64(resolvedProductUrl),
+        );
+        if (Array.isArray(refPhotos)) sofaB64s.push(...refPhotos);
       }
 
       stage = 'ai_render';
