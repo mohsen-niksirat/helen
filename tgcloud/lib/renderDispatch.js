@@ -115,7 +115,12 @@ export async function queueAndDispatchRender({
       const payload = buildWorkerPayload({
         jobId: job && job.id,
         chatId,
-        model: { key: model.key, nameFa: model.nameFa },
+        model: {
+          key: model.key,
+          nameFa: model.nameFa,
+          telegramMessageId: model.telegramMessageId || null,
+          firstId: model.firstId || null,
+        },
         roomFileId,
         sofaFileIds: sofaFileIds || [],
         provider: effectiveProvider,

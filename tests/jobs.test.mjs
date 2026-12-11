@@ -100,7 +100,7 @@ test('worker trigger: buildWorkerPayload caps sofaFileIds at 3', () => {
   const payload = buildWorkerPayload({
     jobId: 42,
     chatId: 100,
-    model: { key: 'zhino', nameFa: 'ژینو' },
+    model: { key: 'zhino', nameFa: 'ژینو', telegramMessageId: 1600 },
     roomFileId: 'room1',
     sofaFileIds: ['s1', 's2', 's3', 's4'],
     provider: { kind: 'gemini', baseUrl: 'https://example.com', model: 'm', apiKey: 'k' },
@@ -122,6 +122,7 @@ test('worker trigger: buildWorkerPayload caps sofaFileIds at 3', () => {
   assert.equal(payload.statusMessageId, 555);
   assert.equal(payload.isAdmin, true);
   assert.equal(payload.manusTaskId, 'task_abc123');
+  assert.equal(payload.productUrl, 'https://mohsen-niksirat.github.io/helen-web/products/tg-1600/');
   assert.deepEqual(payload.sofaFileIds, ['s1', 's2', 's3']);
   assert.equal(payload.fallbackProviders.length, 4);
   assert.deepEqual(payload.fallbackProviders[0], {

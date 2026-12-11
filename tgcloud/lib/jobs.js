@@ -157,6 +157,10 @@ export function buildWorkerPayload({
     isAdmin: Boolean(isAdmin),
   };
   if (manusTaskId) payload.manusTaskId = String(manusTaskId);
+  const mid = model && (model.telegramMessageId || model.firstId);
+  if (mid) {
+    payload.productUrl = `https://mohsen-niksirat.github.io/helen-web/products/tg-${mid}/`;
+  }
   const fallbacks = (fallbackProviders || [])
     .filter((p) => p && p.kind && p.baseUrl && p.model && p.apiKey)
     .slice(0, 4)

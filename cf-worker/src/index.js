@@ -53,14 +53,18 @@ async function tgcloudRunModule(token, jobModule, args) {
 const TG_API = 'https://api.telegram.org';
 const RENDER_TIMEOUT_MS = 150_000;
 
-function buildRenderPrompt(sofaCount, modelName) {
+function buildRenderPrompt(sofaCount, modelName, productUrl = null) {
+  const refNote =
+    typeof productUrl === 'string' && productUrl.trim()
+      ? ` Reference product page (for extra angles/details if needed): ${productUrl.trim()}.`
+      : '';
   if (sofaCount > 0) {
     return (
-      `Generate a new edited photo of the room by placing the exact requested sofa set (${modelName}) from the reference image(s) into the living area. ` +
-      'Carefully remove any people sitting on the old sofa or present in the living area, and remove any existing old sofa or seating from that area so it is cleanly replaced by the requested sofa (or placed naturally on the floor if the space is empty). ' +
-      "Keep the requested sofa's exact shape, design, wood carving, fabric pattern, and colors completely unchanged. " +
-      "Take the room's natural lighting, floor, walls, and camera perspective into account so the sofa has realistic scale, perspective, and shadows. " +
-      "Preserve the room's walls, floor, ceiling, windows, curtains, and background architecture. Photorealistic interior photo."
+      `Edit the room photo (room.jpg) by placing the EXACT sofa set (${modelName}) shown in the reference image(s) (sofa0.jpg, etc.) into the room. ` +
+      'You MUST copy the exact wood frame, carving, armrests, legs, backrest shape, fabric color, and cushion pattern from the reference sofa photo(s) 1:1 — do NOT invent or substitute a different sofa style. ' +
+      'If the room has people or an old sofa in the seating area, remove them and cleanly place this exact reference sofa in their place, matching room lighting, shadows, scale, and perspective. ' +
+      "Preserve the room's walls, floor, ceiling, windows, curtains, and background architecture. Photorealistic interior photo." +
+      refNote
     );
   }
   return (
@@ -68,7 +72,8 @@ function buildRenderPrompt(sofaCount, modelName) {
     'Carefully remove any people sitting on the old sofa or present in the living area, and remove any existing old sofa or seating from that area so it is cleanly replaced by the new luxury sofa set (or placed naturally on the floor if the space is empty). ' +
     "Keep the sofa set's classic design, proportions, upholstery, and colors cohesive and unchanged. " +
     "Take the room's natural lighting, floor, walls, and camera perspective into account so the sofa has realistic scale, perspective, and shadows. " +
-    "Preserve the room's walls, floor, ceiling, windows, curtains, and background architecture. Photorealistic interior photo."
+    "Preserve the room's walls, floor, ceiling, windows, curtains, and background architecture. Photorealistic interior photo." +
+    refNote
   );
 }
 
@@ -182,6 +187,9 @@ function validatePayload(body) {
   if (body.manusTaskId !== undefined && body.manusTaskId !== null && typeof body.manusTaskId !== 'string') {
     return 'manusTaskId must be a string';
   }
+  if (body.productUrl !== undefined && body.productUrl !== null && typeof body.productUrl !== 'string') {
+    return 'productUrl must be a string';
+  }
   if (body.fallbackProviders !== undefined && body.fallbackProviders !== null) {
     if (!Array.isArray(body.fallbackProviders) || body.fallbackProviders.length > 4) {
       return 'fallbackProviders must be an array of at most 4 providers';
@@ -222,11 +230,11 @@ async function downloadTelegramFileB64(botToken, fileId) {
   return bytesToBase64(bytes);
 }
 
-function buildGeminiBody(sofaB64s, roomB64, modelName) {
+function buildGeminiBody(sofaB64s, roomB64, modelName, productUrl = null) {
   const parts = [
     {
       text:
-        buildRenderPrompt(sofaB64s.length, modelName) +
+        buildRenderPrompt(sofaB64s.length, modelName, productUrl) +
         (sofaB64s.length > 0
           ? ' First image is the room, the following images are the sofa reference.'
           : ' The attached image is the room.'),
@@ -287,7 +295,7 @@ async function readErrorSnippet(res) {
   }
 }
 
-async function renderWithGemini(provider, sofaB64s, roomB64, modelName) {
+async function renderWithGemini(provider, sofaB64s, roomB64, modelName, productUrl = null) {
   const url = `${provider.baseUrl.trim().replace(/\/$/, '')}/models/${provider.model.trim()}:generateContent`;
   const res = await fetch(url, {
     method: 'POST',
@@ -295,7 +303,7 @@ async function renderWithGemini(provider, sofaB64s, roomB64, modelName) {
       'x-goog-api-key': provider.apiKey.trim(),
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify(buildGeminiBody(sofaB64s, roomB64, modelName)),
+    body: JSON.stringify(buildGeminiBody(sofaB64s, roomB64, modelName, productUrl)),
     signal: AbortSignal.timeout(RENDER_TIMEOUT_MS),
   });
   if (!res.ok) {
@@ -330,10 +338,10 @@ function parseOpenRouterImageB64(data) {
   throw new Error('OpenRouter returned no image');
 }
 
-async function renderWithOpenRouter(provider, sofaB64s, roomB64, modelName) {
+async function renderWithOpenRouter(provider, sofaB64s, roomB64, modelName, productUrl = null) {
   const url = `${provider.baseUrl.trim().replace(/\/$/, '')}/chat/completions`;
   const promptText =
-    buildRenderPrompt(sofaB64s.length, modelName) +
+    buildRenderPrompt(sofaB64s.length, modelName, productUrl) +
     (sofaB64s.length > 0
       ? ' First image is the room, the following images are the sofa reference.'
       : ' The attached image is the room.');
@@ -367,9 +375,9 @@ async function renderWithOpenRouter(provider, sofaB64s, roomB64, modelName) {
   return parseOpenRouterImageB64(await res.json());
 }
 
-async function renderWithOpenAiCompat(provider, sofaB64s, roomB64, modelName) {
+async function renderWithOpenAiCompat(provider, sofaB64s, roomB64, modelName, productUrl = null) {
   if (/openrouter\.ai/i.test(provider.baseUrl)) {
-    return await renderWithOpenRouter(provider, sofaB64s, roomB64, modelName);
+    return await renderWithOpenRouter(provider, sofaB64s, roomB64, modelName, productUrl);
   }
   const url = `${provider.baseUrl.trim().replace(/\/$/, '')}/images/edits`;
   const form = new FormData();
@@ -378,7 +386,7 @@ async function renderWithOpenAiCompat(provider, sofaB64s, roomB64, modelName) {
     form.append('image', new Blob([base64ToBytes(b64)], { type: 'image/jpeg' }), `sofa${i}.jpg`);
   });
   form.append('model', provider.model.trim());
-  form.append('prompt', buildRenderPrompt(sofaB64s.length, modelName));
+  form.append('prompt', buildRenderPrompt(sofaB64s.length, modelName, productUrl));
   form.append('n', '1');
   form.append('size', '1024x1024');
 
@@ -516,7 +524,7 @@ function summarizeManusOutput(task) {
   return tags.length ? tags.join(' ').slice(0, 180) : `keys:${Object.keys(task || {}).slice(0, 6).join(',')}`;
 }
 
-async function renderWithManus(provider, roomB64, sofaB64s, modelName, step, existingTaskId = null, onTaskCreated = null, attempt = 0) {
+async function renderWithManus(provider, roomB64, sofaB64s, modelName, step, existingTaskId = null, onTaskCreated = null, attempt = 0, productUrl = null) {
   const base = provider.baseUrl.trim().replace(/\/$/, '');
   const noRetry = { retries: { limit: 0, delay: '1 second' } };
   const isContinue = typeof existingTaskId === 'string' && existingTaskId.trim().length > 0;
@@ -526,7 +534,7 @@ async function renderWithManus(provider, roomB64, sofaB64s, modelName, step, exi
       const prompt = withContinue
         ? 'Please regenerate a better photorealistic version of the edited room with the same sofa model and attach the final image as an output file.\n' +
           'IMPORTANT: You MUST generate and attach the final edited room image as an output image file (e.g. result.png). Do not reply with text only.'
-        : buildRenderPrompt(sofaB64s.length, modelName) +
+        : buildRenderPrompt(sofaB64s.length, modelName, productUrl) +
           (sofaB64s.length > 0
             ? ' First attached image (room.jpg) is the room; the following image(s) are the sofa reference. '
             : ' Attached image (room.jpg) is the room. ') +
@@ -693,9 +701,16 @@ export class RenderWorkflow extends WorkflowEntrypoint {
       statusMessageId,
       isAdmin,
       manusTaskId,
+      productUrl,
     } = event.payload;
 
     const modelName = resolveModelName(model);
+    const resolvedProductUrl =
+      typeof productUrl === 'string' && productUrl.trim()
+        ? productUrl.trim()
+        : model && typeof model === 'object' && typeof model.productUrl === 'string' && model.productUrl.trim()
+          ? model.productUrl.trim()
+          : null;
     const botToken = String(this.env.BOT_TOKEN || '').trim();
     if (!botToken) {
       throw new Error('BOT_TOKEN secret is not configured');
@@ -750,6 +765,7 @@ export class RenderWorkflow extends WorkflowEntrypoint {
                 lastManusTaskId = id;
               },
               i,
+              resolvedProductUrl,
             );
             renderedImageUrl = res.imageUrl;
             if (res.taskId) lastManusTaskId = res.taskId;
@@ -786,8 +802,8 @@ export class RenderWorkflow extends WorkflowEntrypoint {
         } else {
           const b64 =
             provider.kind === 'gemini'
-              ? await renderWithGemini(provider, sofaB64s, roomB64, modelName)
-              : await renderWithOpenAiCompat(provider, sofaB64s, roomB64, modelName);
+              ? await renderWithGemini(provider, sofaB64s, roomB64, modelName, resolvedProductUrl)
+              : await renderWithOpenAiCompat(provider, sofaB64s, roomB64, modelName, resolvedProductUrl);
           imageBytes = base64ToBytes(b64);
           stage = 'send_photo';
         }
@@ -914,6 +930,7 @@ export default {
         statusMessageId: payload.statusMessageId,
         isAdmin: Boolean(payload.isAdmin),
         manusTaskId: typeof payload.manusTaskId === 'string' && payload.manusTaskId.trim() ? payload.manusTaskId.trim() : null,
+        productUrl: typeof payload.productUrl === 'string' && payload.productUrl.trim() ? payload.productUrl.trim() : null,
         fallbackProviders: Array.isArray(payload.fallbackProviders) ? payload.fallbackProviders : [],
       },
     });
