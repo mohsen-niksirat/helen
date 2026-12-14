@@ -121,6 +121,7 @@ export function adminKeyboard(activeProvider) {
       [{ text: '📋 لیست ارائه‌دهنده‌ها', callback_data: 'admin:list' }],
       [{ text: '🧠 حافظه و تنظیمات فروش', callback_data: 'admin:sales_cfg' }],
       [{ text: '📢 همگام‌سازی پست کانال', callback_data: 'admin:sync_post' }],
+      [{ text: '📣 ارسال پست به کانال', callback_data: 'admin:post_ch' }],
       [{ text: '👥 مدیریت ادمین‌ها', callback_data: 'admin:admins' }],
       [{ text: '💵 تنظیم نرخ دلار', callback_data: 'admin:rate' }],
       [{ text: '🧾 درخواست‌های اخیر', callback_data: 'admin:log' }],
@@ -135,4 +136,26 @@ export function backToMenuKeyboard() {
 
 export function backToAdminKeyboard() {
   return { inline_keyboard: [[{ text: '⬅️ بازگشت به پنل ادمین', callback_data: 'm:admin' }]] };
+}
+
+export function channelPublishListKeyboard(models, page = 0, pageSize = 10) {
+  const totalPages = Math.max(1, Math.ceil(models.length / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const slice = models.slice(safePage * pageSize, (safePage + 1) * pageSize);
+  const keyboard = slice.map((m, idx) => [
+    { text: `📣 ${m.nameFa}`, callback_data: `ch_pub:${safePage * pageSize + idx}` },
+  ]);
+  if (totalPages > 1) {
+    const nav = [];
+    if (safePage > 0) nav.push({ text: '⬅️ قبلی', callback_data: `ch_page:${safePage - 1}` });
+    nav.push({ text: `صفحه ${safePage + 1}/${totalPages}`, callback_data: 'noop' });
+    if (safePage < totalPages - 1) {
+      nav.push({ text: 'بعدی ➡️', callback_data: `ch_page:${safePage + 1}` });
+    } else {
+      nav.push({ text: '⏮ صفحه ۱', callback_data: 'ch_page:0' });
+    }
+    keyboard.push(nav);
+  }
+  keyboard.push([{ text: '⬅️ بازگشت', callback_data: 'm:admin' }]);
+  return { inline_keyboard: keyboard };
 }

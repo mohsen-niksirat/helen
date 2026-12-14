@@ -33,7 +33,7 @@ import {
   getManusKeyExhausted,
   ADMIN_ID,
 } from '../lib/db.js';
-import { uniqueModels } from '../lib/catalog.js';
+import { uniqueModels, itemsForModel, resolveProductPhotoUrl } from '../lib/catalog.js';
 import {
   PRESETS,
   createProviderDraft,
@@ -52,6 +52,7 @@ import {
   mainMenuKeyboard,
   modelsListKeyboard,
   modelCardNavKeyboard,
+  channelPublishListKeyboard,
   adminKeyboard,
   contactKeyboard,
   backToAdminKeyboard,
@@ -66,7 +67,7 @@ export default async function (query) {
   const chatId = message.chat.id;
   const messageId = message.message_id;
 
-  const toastPrefixes = ['admin_use:', 'admin_use_img:', 'admin_use_chat:', 'admin_up:', 'admin_del_role:', 'admin_tog:', 'admin_del:', 'admin_del_adm:'];
+  const toastPrefixes = ['admin_use:', 'admin_use_img:', 'admin_use_chat:', 'admin_up:', 'admin_del_role:', 'admin_tog:', 'admin_del:', 'admin_del_adm:', 'ch_pub:'];
   const answer = async (text = '') => {
     try {
       await api.answerCallbackQuery(
@@ -619,6 +620,66 @@ export default async function (query) {
     const removed = await removeExtraAdmin(id);
     await answer(removed ? 'ادمین حذف شد 🗑' : 'امکان حذف نیست.');
     await renderAdminsList();
+    return;
+  }
+
+  if (data === 'admin:post_ch' || data.startsWith('ch_page:')) {
+    const allModels = await getAllModels();
+    const totalPages = Math.max(1, Math.ceil(allModels.length / 10));
+    const reqPage = data.startsWith('ch_page:') ? (Number(data.split(':')[1]) || 0) : 0;
+    const safePage = Math.max(0, Math.min(reqPage, totalPages - 1));
+    await edit(
+      `📣 ارسال پست به کانال @aaaabbbccccccdd (صفحه ${safePage + 1} از ${totalPages}):`,
+      channelPublishListKeyboard(allModels, safePage, 10),
+    );
+    return;
+  }
+
+  if (data.startsWith('ch_pub:')) {
+    const idx = Number(data.split(':')[1]);
+    const allModels = await getAllModels();
+    const model = allModels[idx];
+    if (!model) {
+      await answer('مدل پیدا نشد.');
+      return;
+    }
+    const coded = itemsForModel(model.key);
+    const replyMarkup = coded.length > 0
+      ? {
+          inline_keyboard: coded.map((it) => [
+            { text: it.buttonText, url: `https://t.me/Helen_moblbot?start=i_${it.code}` },
+          ]),
+        }
+      : {
+          inline_keyboard: [[
+            { text: '🛋 چیدمان در اتاق من (پیش‌نمایش)', url: `https://t.me/Helen_moblbot?start=m_${model.key}` },
+          ]],
+        };
+    const rate = await getExchangeRate();
+    const cardText = formatModelCard(model, rate);
+    const targetChannel = '@aaaabbbccccccdd';
+    try {
+      try {
+        await api.sendPhoto({
+          chat_id: targetChannel,
+          photo: resolveProductPhotoUrl(model),
+          caption: cardText.slice(0, 1024),
+          parse_mode: 'HTML',
+          reply_markup: replyMarkup,
+        });
+      } catch {
+        await api.sendMessage({
+          chat_id: targetChannel,
+          text: cardText,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+          reply_markup: replyMarkup,
+        });
+      }
+      await answer('✅ در کانال منتشر شد');
+    } catch {
+      await answer('❌ خطا در ارسال به کانال');
+    }
     return;
   }
 
