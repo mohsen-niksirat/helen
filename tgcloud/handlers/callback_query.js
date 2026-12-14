@@ -660,21 +660,43 @@ export default async function (query) {
     const rate = await getExchangeRate();
     const cardText = formatModelCard(model, rate).replace(/<[^>]+>/g, '');
     const targetChannel = '@aaaabbbccccccdd';
+    const photos = [...new Set([
+      ...coded.map((it) => it.refPhotoUrl).filter(Boolean),
+      resolveProductPhotoUrl(model),
+    ])].slice(0, 10);
     try {
-      try {
-        await api.sendPhoto({
-          chat_id: targetChannel,
-          photo: resolveProductPhotoUrl(model),
-          caption: cardText.slice(0, 1024),
-          reply_markup: replyMarkup,
-        });
-      } catch {
-        await api.sendMessage({
-          chat_id: targetChannel,
-          text: cardText,
-          disable_web_page_preview: true,
-          reply_markup: replyMarkup,
-        });
+      let sentAlbum = false;
+      if (photos.length >= 2) {
+        try {
+          await api.sendMediaGroup({
+            chat_id: targetChannel,
+            media: photos.map((url) => ({ type: 'photo', media: url })),
+          });
+          await api.sendMessage({
+            chat_id: targetChannel,
+            text: cardText,
+            disable_web_page_preview: true,
+            reply_markup: replyMarkup,
+          });
+          sentAlbum = true;
+        } catch {}
+      }
+      if (!sentAlbum) {
+        try {
+          await api.sendPhoto({
+            chat_id: targetChannel,
+            photo: resolveProductPhotoUrl(model),
+            caption: cardText.slice(0, 1024),
+            reply_markup: replyMarkup,
+          });
+        } catch {
+          await api.sendMessage({
+            chat_id: targetChannel,
+            text: cardText,
+            disable_web_page_preview: true,
+            reply_markup: replyMarkup,
+          });
+        }
       }
       await answer('✅ در کانال منتشر شد');
     } catch {
