@@ -37,6 +37,7 @@ import {
   parseSyncedChannelPost,
   findCodedItem,
   itemsForModel,
+  resolveProductPhotoUrl,
 } from '../lib/catalog.js';
 import { validateBaseUrl, validateProvider, suggestedModelsForPreset, maskKey } from '../lib/providers.js';
 import { manusKeyPool, usableKeys, formatTehranClock } from '../lib/rotation.js';
@@ -100,6 +101,7 @@ export default async function (message) {
             nameFa: item.nameFa,
             telegramMessageId: item.telegramMessageId,
             firstId: item.telegramMessageId,
+            refPhotoUrl: item.refPhotoUrl,
             prices: item.priceM ? { set: item.priceM } : {},
             caption: '',
           },
@@ -242,31 +244,22 @@ export default async function (message) {
             { text: '🛋 چیدمان در اتاق من (پیش‌نمایش)', url: `https://t.me/Helen_moblbot?start=m_${model.key}` },
           ]],
         };
-    const sampleMid = model.telegramMessageId || model.firstId || (model.messageIds && model.messageIds[0]);
+    const photoUrl = resolveProductPhotoUrl(model);
+    const rate = await getExchangeRate();
+    const cardText = formatModelCard(model, rate);
     try {
-      if (sampleMid) {
-        try {
-          await api.copyMessage({
-            chat_id: targetChannel,
-            from_chat_id: '@moble_helen',
-            message_id: sampleMid,
-            reply_markup: replyMarkup,
-          });
-        } catch {
-          const rate = await getExchangeRate();
-          await api.sendMessage({
-            chat_id: targetChannel,
-            text: formatModelCard(model, rate),
-            parse_mode: 'HTML',
-            disable_web_page_preview: true,
-            reply_markup: replyMarkup,
-          });
-        }
-      } else {
-        const rate = await getExchangeRate();
+      try {
+        await api.sendPhoto({
+          chat_id: targetChannel,
+          photo: photoUrl,
+          caption: cardText.slice(0, 1024),
+          parse_mode: 'HTML',
+          reply_markup: replyMarkup,
+        });
+      } catch {
         await api.sendMessage({
           chat_id: targetChannel,
-          text: formatModelCard(model, rate),
+          text: cardText,
           parse_mode: 'HTML',
           disable_web_page_preview: true,
           reply_markup: replyMarkup,
@@ -692,29 +685,30 @@ async function confirmModel(chatId, tgId, model, sofaFileIds, mediaGroupId = nul
   });
   await setUserState(tgId, 'awaiting_room');
   const rate = await getExchangeRate();
-  await api.sendMessage({
-    chat_id: chatId,
-    text: formatModelCard(model, rate),
-    parse_mode: 'HTML',
-    disable_web_page_preview: true,
-  });
+  const cardText = formatModelCard(model, rate);
   if (sendSamplePhoto) {
-    const sampleMid = model.telegramMessageId || model.firstId || (model.messageIds && model.messageIds[0]);
-    if (sampleMid) {
-      try {
-        await api.copyMessage({
-          chat_id: chatId,
-          from_chat_id: '@moble_helen',
-          message_id: sampleMid,
-        });
-      } catch {
-        await api.forwardMessage({
-          chat_id: chatId,
-          from_chat_id: '@moble_helen',
-          message_id: sampleMid,
-        }).catch(() => {});
-      }
+    try {
+      await api.sendPhoto({
+        chat_id: chatId,
+        photo: resolveProductPhotoUrl(model),
+        caption: cardText.slice(0, 1024),
+        parse_mode: 'HTML',
+      });
+    } catch {
+      await api.sendMessage({
+        chat_id: chatId,
+        text: cardText,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      });
     }
+  } else {
+    await api.sendMessage({
+      chat_id: chatId,
+      text: cardText,
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+    });
   }
   await api.sendMessage({ chat_id: chatId, text: TEXTS.askRoom(model.nameFa), parse_mode: 'HTML' });
 }

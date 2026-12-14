@@ -217,7 +217,7 @@ export const CODED_ITEMS = {
     category: 'sofa',
     priceM: 385,
     telegramMessageId: 1541,
-    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/tg-1541-1.jpg',
+    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/p-57-1.jpg',
     buttonText: '🛋 دیدن مبلمان در محیط دلخواه',
   },
   mehragin_dining: {
@@ -227,7 +227,7 @@ export const CODED_ITEMS = {
     category: 'dining',
     priceM: 335,
     telegramMessageId: 1541,
-    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/tg-1541-2.jpg',
+    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/p-57-2.jpg',
     buttonText: '🍽 دیدن ناهارخوری در محیط دلخواه',
   },
   mehragin_table: {
@@ -237,7 +237,7 @@ export const CODED_ITEMS = {
     category: 'table',
     priceM: 55,
     telegramMessageId: 1541,
-    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/tg-1541-3.jpg',
+    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/p-57-3.jpg',
     buttonText: '🪑 دیدن جلومبلی در محیط دلخواه',
   },
   carlo_sofa: {
@@ -279,4 +279,11 @@ export function findCodedItem(code) {
 export function itemsForModel(modelKey) {
   const k = String(modelKey || '').trim();
   return Object.values(CODED_ITEMS).filter((it) => it.parentKey === k);
+}
+
+export function resolveProductPhotoUrl(modelOrItem) {
+  if (modelOrItem && modelOrItem.refPhotoUrl) return modelOrItem.refPhotoUrl;
+  const mid = modelOrItem && (modelOrItem.telegramMessageId || modelOrItem.firstId);
+  if (mid) return `https://mohsen-niksirat.github.io/helen-web/images/products/tg-${mid}-1.jpg`;
+  return 'https://mohsen-niksirat.github.io/helen-web/images/products/p-57-1.jpg';
 }
