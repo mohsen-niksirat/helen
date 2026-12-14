@@ -624,21 +624,23 @@ export default async function (query) {
   }
 
   if (data === 'admin:post_ch' || data.startsWith('ch_page:')) {
-    const allModels = await getAllModels();
-    const totalPages = Math.max(1, Math.ceil(allModels.length / 10));
+    const pubModels = (await getAllModels())
+      .map((m) => ({ ...m, _itemCount: itemsForModel(m.key).length }))
+      .filter((m) => m._itemCount > 0);
+    const totalPages = Math.max(1, Math.ceil(pubModels.length / 10));
     const reqPage = data.startsWith('ch_page:') ? (Number(data.split(':')[1]) || 0) : 0;
     const safePage = Math.max(0, Math.min(reqPage, totalPages - 1));
     await edit(
       `📣 ارسال پست به کانال @aaaabbbccccccdd (صفحه ${safePage + 1} از ${totalPages}):`,
-      channelPublishListKeyboard(allModels, safePage, 10),
+      channelPublishListKeyboard(pubModels, safePage, 10),
     );
     return;
   }
 
   if (data.startsWith('ch_pub:')) {
     const idx = Number(data.split(':')[1]);
-    const allModels = await getAllModels();
-    const model = allModels[idx];
+    const pubModels = (await getAllModels()).filter((m) => itemsForModel(m.key).length > 0);
+    const model = pubModels[idx];
     if (!model) {
       await answer('مدل پیدا نشد.');
       return;
@@ -656,7 +658,7 @@ export default async function (query) {
           ]],
         };
     const rate = await getExchangeRate();
-    const cardText = formatModelCard(model, rate);
+    const cardText = formatModelCard(model, rate).replace(/<[^>]+>/g, '');
     const targetChannel = '@aaaabbbccccccdd';
     try {
       try {
@@ -664,14 +666,12 @@ export default async function (query) {
           chat_id: targetChannel,
           photo: resolveProductPhotoUrl(model),
           caption: cardText.slice(0, 1024),
-          parse_mode: 'HTML',
           reply_markup: replyMarkup,
         });
       } catch {
         await api.sendMessage({
           chat_id: targetChannel,
           text: cardText,
-          parse_mode: 'HTML',
           disable_web_page_preview: true,
           reply_markup: replyMarkup,
         });

@@ -142,9 +142,12 @@ export function channelPublishListKeyboard(models, page = 0, pageSize = 10) {
   const totalPages = Math.max(1, Math.ceil(models.length / pageSize));
   const safePage = Math.max(0, Math.min(page, totalPages - 1));
   const slice = models.slice(safePage * pageSize, (safePage + 1) * pageSize);
-  const keyboard = slice.map((m, idx) => [
-    { text: `📣 ${m.nameFa}`, callback_data: `ch_pub:${safePage * pageSize + idx}` },
-  ]);
+  const keyboard = slice.map((m, idx) => {
+    const count = m._itemCount || (m.messageIds && m.messageIds.length) || 1;
+    return [
+      { text: `📣 ${m.nameFa} (${count} عکس)`, callback_data: `ch_pub:${safePage * pageSize + idx}` },
+    ];
+  });
   if (totalPages > 1) {
     const nav = [];
     if (safePage > 0) nav.push({ text: '⬅️ قبلی', callback_data: `ch_page:${safePage - 1}` });
