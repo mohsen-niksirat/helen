@@ -86,11 +86,15 @@ export default async function (message) {
   if (text.startsWith('/start')) {
     await setUserState(from.id, 'idle');
     await clearSession(from.id);
-    const deep = text.match(/^\/start\s+model_([a-z0-9-]+)/);
+    const deep = text.match(/^\/start\s+(?:model_|m_)?([a-zA-Z0-9_-]+)/);
     if (deep) {
-      const model = uniqueModels().find((m) => m.key === deep[1]);
+      const payload = deep[1];
+      const allModels = await getAllModels();
+      const model = allModels.find(
+        (m) => m.key === payload || String(m.telegramMessageId || m.firstId) === payload,
+      );
       if (model) {
-        await confirmModel(chat.id, from.id, model, []);
+        await confirmModel(chat.id, from.id, model, [], null, true);
         return;
       }
     }
@@ -182,6 +186,71 @@ export default async function (message) {
     }
     await setGithubToken(token);
     await api.sendMessage({ chat_id: chat.id, text: '✅ توکن گیت‌هاب ذخیره شد (برای همگام‌سازی خودکار وب‌سایت).' });
+    return;
+  }
+
+  // ---- /postchannel [modelKey] [channel]
+  if (text === '/postchannel' || text.startsWith('/postchannel ')) {
+    if (!isAdmin) {
+      await api.sendMessage({ chat_id: chat.id, text: TEXTS.adminDenied });
+      return;
+    }
+    const parts = text.trim().split(/\s+/);
+    const targetKey = parts[1] || 'mehragin';
+    const targetChannel = parts[2] || '@aaaabbbccccccdd';
+    const allModels = await getAllModels();
+    const model = allModels.find(
+      (m) => m.key === targetKey || String(m.telegramMessageId || m.firstId) === targetKey,
+    );
+    if (!model) {
+      await api.sendMessage({ chat_id: chat.id, text: `❌ مدل «${targetKey}» پیدا نشد.` });
+      return;
+    }
+    const replyMarkup = {
+      inline_keyboard: [[
+        { text: '🛋 چیدمان در اتاق من (پیش‌نمایش)', url: `https://t.me/Helen_moblbot?start=m_${model.key}` },
+      ]],
+    };
+    const sampleMid = model.telegramMessageId || model.firstId || (model.messageIds && model.messageIds[0]);
+    try {
+      if (sampleMid) {
+        try {
+          await api.copyMessage({
+            chat_id: targetChannel,
+            from_chat_id: '@moble_helen',
+            message_id: sampleMid,
+            reply_markup: replyMarkup,
+          });
+        } catch {
+          const rate = await getExchangeRate();
+          await api.sendMessage({
+            chat_id: targetChannel,
+            text: formatModelCard(model, rate),
+            parse_mode: 'HTML',
+            disable_web_page_preview: true,
+            reply_markup: replyMarkup,
+          });
+        }
+      } else {
+        const rate = await getExchangeRate();
+        await api.sendMessage({
+          chat_id: targetChannel,
+          text: formatModelCard(model, rate),
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+          reply_markup: replyMarkup,
+        });
+      }
+      await api.sendMessage({
+        chat_id: chat.id,
+        text: `✅ پست مدل «${model.nameFa}» در ${targetChannel} منتشر شد.`,
+      });
+    } catch (err) {
+      await api.sendMessage({
+        chat_id: chat.id,
+        text: `❌ خطا در ارسال به ${targetChannel}: ${err && err.message ? err.message : 'unknown error'}`,
+      });
+    }
     return;
   }
 
@@ -580,7 +649,7 @@ export default async function (message) {
   });
 }
 
-async function confirmModel(chatId, tgId, model, sofaFileIds, mediaGroupId = null) {
+async function confirmModel(chatId, tgId, model, sofaFileIds, mediaGroupId = null, sendSamplePhoto = false) {
   const prev = await getSession(tgId);
   const baseIds = prev.modelKey === model.key ? prev.sofaFileIds : [];
   const merged = mergeSofaFileIds(baseIds, sofaFileIds);
@@ -598,6 +667,24 @@ async function confirmModel(chatId, tgId, model, sofaFileIds, mediaGroupId = nul
     parse_mode: 'HTML',
     disable_web_page_preview: true,
   });
+  if (sendSamplePhoto) {
+    const sampleMid = model.telegramMessageId || model.firstId || (model.messageIds && model.messageIds[0]);
+    if (sampleMid) {
+      try {
+        await api.copyMessage({
+          chat_id: chatId,
+          from_chat_id: '@moble_helen',
+          message_id: sampleMid,
+        });
+      } catch {
+        await api.forwardMessage({
+          chat_id: chatId,
+          from_chat_id: '@moble_helen',
+          message_id: sampleMid,
+        }).catch(() => {});
+      }
+    }
+  }
   await api.sendMessage({ chat_id: chatId, text: TEXTS.askRoom(model.nameFa), parse_mode: 'HTML' });
 }
 
