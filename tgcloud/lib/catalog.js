@@ -209,67 +209,58 @@ export function parseSyncedChannelPost({ fwdMid, caption = '', fileId = null }) 
   };
 }
 
+const HELEN_IMG_BASE = 'https://mohsen-niksirat.github.io/helen-web/images/products';
+const BTN_BY_CAT = {
+  sofa: '🛋 دیدن مبلمان در محیط دلخواه',
+  dining: '🍽 دیدن ناهارخوری در محیط دلخواه',
+  table: '🪑 دیدن جلومبلی در محیط دلخواه',
+};
+
+function codedItem(code, parentKey, nameFa, category, priceM, telegramMessageId, imgFile) {
+  return {
+    code,
+    parentKey,
+    nameFa,
+    category,
+    priceM,
+    telegramMessageId,
+    refPhotoUrl: `${HELEN_IMG_BASE}/${imgFile}`,
+    buttonText: BTN_BY_CAT[category] || BTN_BY_CAT.sofa,
+  };
+}
+
 export const CODED_ITEMS = {
-  mehragin_sofa: {
-    code: 'mehragin_sofa',
-    parentKey: 'mehragin',
-    nameFa: 'مبلمان مهراگین (ست ۸ نفره)',
-    category: 'sofa',
-    priceM: 385,
-    telegramMessageId: 1541,
-    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/p-57-1.jpg',
-    buttonText: '🛋 دیدن مبلمان در محیط دلخواه',
-  },
-  mehragin_dining: {
-    code: 'mehragin_dining',
-    parentKey: 'mehragin',
-    nameFa: 'ناهارخوری مهراگین (۶ نفره)',
-    category: 'dining',
-    priceM: 335,
-    telegramMessageId: 1541,
-    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/p-57-2.jpg',
-    buttonText: '🍽 دیدن ناهارخوری در محیط دلخواه',
-  },
-  mehragin_table: {
-    code: 'mehragin_table',
-    parentKey: 'mehragin',
-    nameFa: 'جلومبلی و عسلی مهراگین',
-    category: 'table',
-    priceM: 55,
-    telegramMessageId: 1541,
-    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/p-57-3.jpg',
-    buttonText: '🪑 دیدن جلومبلی در محیط دلخواه',
-  },
-  carlo_sofa: {
-    code: 'carlo_sofa',
-    parentKey: 'carlo',
-    nameFa: 'مبلمان کارلو (ست ۸ نفره)',
-    category: 'sofa',
-    priceM: 385,
-    telegramMessageId: 1604,
-    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/tg-1604-1.jpg',
-    buttonText: '🛋 دیدن مبلمان در محیط دلخواه',
-  },
-  carlo_dining: {
-    code: 'carlo_dining',
-    parentKey: 'carlo',
-    nameFa: 'ناهارخوری کارلو (۶ نفره)',
-    category: 'dining',
-    priceM: 335,
-    telegramMessageId: 1604,
-    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/tg-1604-2.jpg',
-    buttonText: '🍽 دیدن ناهارخوری در محیط دلخواه',
-  },
-  carlo_table: {
-    code: 'carlo_table',
-    parentKey: 'carlo',
-    nameFa: 'جلومبلی و عسلی کارلو',
-    category: 'table',
-    priceM: 55,
-    telegramMessageId: 1604,
-    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/tg-1604-3.jpg',
-    buttonText: '🪑 دیدن جلومبلی در محیط دلخواه',
-  },
+  mehragin_sofa: codedItem('mehragin_sofa', 'mehragin', 'مبلمان مهراگین (ست ۸ نفره)', 'sofa', 385, 1541, 'p-57-1.jpg'),
+  mehragin_dining: codedItem('mehragin_dining', 'mehragin', 'ناهارخوری مهراگین (۶ نفره)', 'dining', 335, 1541, 'p-57-2.jpg'),
+  mehragin_table: codedItem('mehragin_table', 'mehragin', 'جلومبلی و عسلی مهراگین', 'table', 55, 1541, 'p-57-3.jpg'),
+
+  carlo_sofa: codedItem('carlo_sofa', 'carlo', 'مبلمان کارلو (ست ۸ نفره)', 'sofa', 385, 1604, 'tg-1604-1.jpg'),
+  carlo_table: codedItem('carlo_table', 'carlo', 'جلومبلی و عسلی کارلو', 'table', 55, 1604, 'tg-1604-2.jpg'),
+  carlo_dining: codedItem('carlo_dining', 'carlo', 'ناهارخوری کارلو (۶ نفره)', 'dining', 335, 1604, 'tg-1604-3.jpg'),
+
+  dokane_sofa: codedItem('dokane_sofa', 'two-sofa-set-8', 'مبلمان دوکاناپه متفاوت (۸ نفره)', 'sofa', 345, 1590, 'tg-1590-1.jpg'),
+  dokane_table: codedItem('dokane_table', 'two-sofa-set-8', 'جلومبلی و عسلی دوکاناپه', 'table', 50, 1590, 'tg-1590-2.jpg'),
+  dokane_dining: codedItem('dokane_dining', 'two-sofa-set-8', 'ناهارخوری دوکاناپه (۶ نفره)', 'dining', 198, 1590, 'tg-1590-3.jpg'),
+
+  tarkib_sofa: codedItem('tarkib_sofa', 'combo-queen-chester', 'ترکیب کاناپه بزرگ + کویین + چستر', 'sofa', 312, 1583, 'tg-1583-1.jpg'),
+  tarkib_table: codedItem('tarkib_table', 'combo-queen-chester', 'جلومبلی و عسلی ترکیبی', 'table', 50, 1583, 'tg-1583-2.jpg'),
+  tarkib_dining: codedItem('tarkib_dining', 'combo-queen-chester', 'ناهارخوری ترکیبی (۶ نفره)', 'dining', 187, 1583, 'tg-1583-3.jpg'),
+
+  carlo1573_sofa: codedItem('carlo1573_sofa', 'carlo', 'مبلمان کارلو کلاسیک (۸ نفره)', 'sofa', 385, 1573, 'tg-1573-1.jpg'),
+  carlo1573_table: codedItem('carlo1573_table', 'carlo', 'جلومبلی و عسلی کارلو کلاسیک', 'table', 55, 1573, 'tg-1573-2.jpg'),
+  carlo1573_dining: codedItem('carlo1573_dining', 'carlo', 'ناهارخوری کارلو کلاسیک (۶ نفره)', 'dining', 335, 1573, 'tg-1573-3.jpg'),
+
+  nadia_sofa: codedItem('nadia_sofa', 'nadia', 'مبلمان نادیا', 'sofa', 309, 1549, 'tg-1549-1.jpg'),
+  nadia_table: codedItem('nadia_table', 'nadia', 'جلومبلی و عسلی نادیا', 'table', 40, 1549, 'tg-1549-2.jpg'),
+  nadia_dining: codedItem('nadia_dining', 'nadia', 'ناهارخوری نادیا (۶ نفره)', 'dining', 159, 1549, 'tg-1549-3.jpg'),
+
+  abshari_sofa: codedItem('abshari_sofa', 'tg-1535', 'مبل فرانسوی آبشاری', 'sofa', null, 1535, 'tg-1535-1.jpg'),
+  marsey_sofa: codedItem('marsey_sofa', 'tg-1529', 'مبل فرانسوی مارسی', 'sofa', null, 1529, 'tg-1529-1.jpg'),
+  z_sofa: codedItem('z_sofa', 'tg-1525', 'کاناپه بزرگ Z', 'sofa', null, 1525, 'tg-1525-1.jpg'),
+  sania_sofa: codedItem('sania_sofa', 'tg-1520', 'مبل فرانسوی سانیا', 'sofa', null, 1520, 'tg-1520-1.jpg'),
+
+  diba_sofa: codedItem('diba_sofa', 'tg-1503', 'مبل دیبا با شزلون', 'sofa', 241, 1503, 'tg-1503-1.jpg'),
+  diba_dining: codedItem('diba_dining', 'tg-1503', 'ناهارخوری دیبا (۶ نفره)', 'dining', 145, 1503, 'tg-1503-2.jpg'),
 };
 
 export function findCodedItem(code) {

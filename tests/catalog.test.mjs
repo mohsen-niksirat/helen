@@ -206,6 +206,15 @@ test('catalog: findCodedItem and itemsForModel return per-item deep-link entries
   const mehraginItems = itemsForModel('mehragin');
   assert.equal(mehraginItems.length, 3);
   assert.deepEqual(mehraginItems.map((i) => i.code), ['mehragin_sofa', 'mehragin_dining', 'mehragin_table']);
-  assert.equal(itemsForModel('carlo').length, 3);
+  assert.equal(itemsForModel('carlo').length, 6);
   assert.equal(itemsForModel('unknown').length, 0);
+
+  for (const code of [
+    'mehragin_sofa', 'carlo_sofa', 'dokane_sofa', 'tarkib_sofa', 'carlo1573_sofa',
+    'nadia_sofa', 'abshari_sofa', 'marsey_sofa', 'z_sofa', 'sania_sofa', 'diba_sofa',
+  ]) {
+    const it = findCodedItem(code);
+    assert.ok(it, `missing coded item ${code}`);
+    assert.match(it.refPhotoUrl, /^https:\/\/mohsen-niksirat\.github\.io\/helen-web\/images\/products\/.+\.jpg$/);
+  }
 });
