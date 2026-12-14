@@ -35,6 +35,8 @@ import {
   mergeSofaFileIds,
   planForwardedChannelPost,
   parseSyncedChannelPost,
+  findCodedItem,
+  itemsForModel,
 } from '../lib/catalog.js';
 import { validateBaseUrl, validateProvider, suggestedModelsForPreset, maskKey } from '../lib/providers.js';
 import { manusKeyPool, usableKeys, formatTehranClock } from '../lib/rotation.js';
@@ -86,6 +88,28 @@ export default async function (message) {
   if (text.startsWith('/start')) {
     await setUserState(from.id, 'idle');
     await clearSession(from.id);
+    const codedMatch = text.match(/^\/start\s+i_([a-zA-Z0-9_-]+)/);
+    if (codedMatch) {
+      const item = findCodedItem(codedMatch[1]);
+      if (item) {
+        await confirmModel(
+          chat.id,
+          from.id,
+          {
+            key: item.code,
+            nameFa: item.nameFa,
+            telegramMessageId: item.telegramMessageId,
+            firstId: item.telegramMessageId,
+            prices: item.priceM ? { set: item.priceM } : {},
+            caption: '',
+          },
+          [],
+          null,
+          true,
+        );
+        return;
+      }
+    }
     const deep = text.match(/^\/start\s+(?:model_|m_)?([a-zA-Z0-9_-]+)/);
     if (deep) {
       const payload = deep[1];
@@ -206,11 +230,18 @@ export default async function (message) {
       await api.sendMessage({ chat_id: chat.id, text: `❌ مدل «${targetKey}» پیدا نشد.` });
       return;
     }
-    const replyMarkup = {
-      inline_keyboard: [[
-        { text: '🛋 چیدمان در اتاق من (پیش‌نمایش)', url: `https://t.me/Helen_moblbot?start=m_${model.key}` },
-      ]],
-    };
+    const coded = itemsForModel(model.key);
+    const replyMarkup = coded.length > 0
+      ? {
+          inline_keyboard: coded.map((it) => [
+            { text: it.buttonText, url: `https://t.me/Helen_moblbot?start=i_${it.code}` },
+          ]),
+        }
+      : {
+          inline_keyboard: [[
+            { text: '🛋 چیدمان در اتاق من (پیش‌نمایش)', url: `https://t.me/Helen_moblbot?start=m_${model.key}` },
+          ]],
+        };
     const sampleMid = model.telegramMessageId || model.firstId || (model.messageIds && model.messageIds[0]);
     try {
       if (sampleMid) {

@@ -4,7 +4,7 @@ import {
   uniqueModels, findByMessageId, findByText,
   mainPriceMillion, installmentMillion, priceBlock,
   mergeSofaFileIds, planForwardedChannelPost, claimMediaGroupWith,
-  parseSyncedChannelPost,
+  parseSyncedChannelPost, findCodedItem, itemsForModel,
 } from '../tgcloud/lib/catalog.js';
 import { modelsListKeyboard, modelCardNavKeyboard } from '../tgcloud/lib/keyboards.js';
 import { BY_MESSAGE_ID } from '../tgcloud/lib/seed_data.js';
@@ -194,4 +194,18 @@ test('catalog: every page of modelsListKeyboard has callback_data <= 64 UTF-8 by
   assert.equal(cardKb.inline_keyboard[0][0].callback_data, `model_idx:${models.length - 1}`);
   assert.equal(cardKb.inline_keyboard[0][1].callback_data, 'model_idx:1');
   assert.equal(cardKb.inline_keyboard[1][0].callback_data, 'models_page:0');
+});
+
+test('catalog: findCodedItem and itemsForModel return per-item deep-link entries', () => {
+  const sofa = findCodedItem('mehragin_sofa');
+  assert.equal(sofa.parentKey, 'mehragin');
+  assert.equal(sofa.priceM, 385);
+  assert.equal(sofa.telegramMessageId, 1541);
+  assert.equal(findCodedItem('nonexistent'), null);
+
+  const mehraginItems = itemsForModel('mehragin');
+  assert.equal(mehraginItems.length, 3);
+  assert.deepEqual(mehraginItems.map((i) => i.code), ['mehragin_sofa', 'mehragin_dining', 'mehragin_table']);
+  assert.equal(itemsForModel('carlo').length, 3);
+  assert.equal(itemsForModel('unknown').length, 0);
 });

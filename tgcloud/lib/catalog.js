@@ -208,3 +208,75 @@ export function parseSyncedChannelPost({ fwdMid, caption = '', fileId = null }) 
     sofaFileIds: fileId ? [fileId] : [],
   };
 }
+
+export const CODED_ITEMS = {
+  mehragin_sofa: {
+    code: 'mehragin_sofa',
+    parentKey: 'mehragin',
+    nameFa: 'مبلمان مهراگین (ست ۸ نفره)',
+    category: 'sofa',
+    priceM: 385,
+    telegramMessageId: 1541,
+    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/tg-1541-1.jpg',
+    buttonText: '🛋 دیدن مبلمان در محیط دلخواه',
+  },
+  mehragin_dining: {
+    code: 'mehragin_dining',
+    parentKey: 'mehragin',
+    nameFa: 'ناهارخوری مهراگین (۶ نفره)',
+    category: 'dining',
+    priceM: 335,
+    telegramMessageId: 1541,
+    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/tg-1541-2.jpg',
+    buttonText: '🍽 دیدن ناهارخوری در محیط دلخواه',
+  },
+  mehragin_table: {
+    code: 'mehragin_table',
+    parentKey: 'mehragin',
+    nameFa: 'جلومبلی و عسلی مهراگین',
+    category: 'table',
+    priceM: 55,
+    telegramMessageId: 1541,
+    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/tg-1541-3.jpg',
+    buttonText: '🪑 دیدن جلومبلی در محیط دلخواه',
+  },
+  carlo_sofa: {
+    code: 'carlo_sofa',
+    parentKey: 'carlo',
+    nameFa: 'مبلمان کارلو (ست ۸ نفره)',
+    category: 'sofa',
+    priceM: 385,
+    telegramMessageId: 1604,
+    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/tg-1604-1.jpg',
+    buttonText: '🛋 دیدن مبلمان در محیط دلخواه',
+  },
+  carlo_dining: {
+    code: 'carlo_dining',
+    parentKey: 'carlo',
+    nameFa: 'ناهارخوری کارلو (۶ نفره)',
+    category: 'dining',
+    priceM: 335,
+    telegramMessageId: 1604,
+    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/tg-1604-2.jpg',
+    buttonText: '🍽 دیدن ناهارخوری در محیط دلخواه',
+  },
+  carlo_table: {
+    code: 'carlo_table',
+    parentKey: 'carlo',
+    nameFa: 'جلومبلی و عسلی کارلو',
+    category: 'table',
+    priceM: 55,
+    telegramMessageId: 1604,
+    refPhotoUrl: 'https://mohsen-niksirat.github.io/helen-web/images/products/tg-1604-3.jpg',
+    buttonText: '🪑 دیدن جلومبلی در محیط دلخواه',
+  },
+};
+
+export function findCodedItem(code) {
+  return CODED_ITEMS[String(code || '').trim()] || null;
+}
+
+export function itemsForModel(modelKey) {
+  const k = String(modelKey || '').trim();
+  return Object.values(CODED_ITEMS).filter((it) => it.parentKey === k);
+}
