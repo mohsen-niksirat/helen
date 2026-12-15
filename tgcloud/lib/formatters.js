@@ -19,9 +19,19 @@ export function formatWelcome(firstName) {
   );
 }
 
+export function cleanModelCaption(raw) {
+  return String(raw || '')
+    .replace(/🔻\s*قیمت درج شده\s*🔻/gu, '')
+    .replace(/برای مشاهده قیمت\s*[،,]?\s*لینک زیر را لمس کنید[👇\s]*/gu, '')
+    .replace(/^[🟢🔻✅️🟣\s]+/gmu, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export function formatModelCard(model, rate = 0) {
   const main = mainPriceMillion(model);
-  let text = `🛋️ <b>${escapeHtml(model.nameFa)}</b>\n\n${escapeHtml(model.caption || '')}`;
+  const cleanCap = cleanModelCaption(model.caption || '');
+  let text = `🛋️ <b>${escapeHtml(model.nameFa)}</b>` + (cleanCap ? `\n\n${escapeHtml(cleanCap)}` : '');
   if (main != null) {
     text += `\n\n💰 قیمت ست: <b>${faNumber(main)} میلیون تومان</b>`;
     const inst = installmentMillion(model);

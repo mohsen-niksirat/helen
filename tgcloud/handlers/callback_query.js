@@ -729,7 +729,7 @@ export default async function (query) {
           ]],
         };
     const rate = await getExchangeRate();
-    const cardText = formatModelCard(model, rate).replace(/<[^>]+>/g, '');
+    const cardText = formatModelCard(model, rate);
     const targetChannel = '@aaaabbbccccccdd';
     const photos = [...new Set([
       ...coded.map((it) => it.fileId || it.refPhotoUrl).filter(Boolean),
@@ -746,6 +746,7 @@ export default async function (query) {
           await api.sendMessage({
             chat_id: targetChannel,
             text: cardText,
+            parse_mode: 'HTML',
             disable_web_page_preview: true,
             reply_markup: replyMarkup,
           });
@@ -758,12 +759,14 @@ export default async function (query) {
             chat_id: targetChannel,
             photo: resolveProductPhotoUrl(model),
             caption: cardText.slice(0, 1024),
+            parse_mode: 'HTML',
             reply_markup: replyMarkup,
           });
         } catch {
           await api.sendMessage({
             chat_id: targetChannel,
             text: cardText,
+            parse_mode: 'HTML',
             disable_web_page_preview: true,
             reply_markup: replyMarkup,
           });
