@@ -344,6 +344,21 @@ export async function getAllModels() {
   return uniqueModels([...custom, ...SEED_MODELS]);
 }
 
+export async function getCustomCodedItems() {
+  const list = await getJsonSetting('custom_coded_items', []);
+  return Array.isArray(list) ? list : [];
+}
+
+export async function addCustomCodedItems(items) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const existing = await getCustomCodedItems();
+  const newCodes = new Set(items.map((it) => it.code));
+  const filtered = existing.filter((it) => it && !newCodes.has(it.code));
+  const next = [...items, ...filtered].slice(0, 300);
+  await setJsonSetting('custom_coded_items', next);
+  return items;
+}
+
 export async function getGithubToken() {
   return (await getSetting('github_token')) || null;
 }

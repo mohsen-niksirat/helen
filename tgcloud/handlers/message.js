@@ -18,6 +18,7 @@ import {
   setSalesConfig,
   getAllModels,
   addCustomModel,
+  getCustomCodedItems,
   getGithubToken,
   setGithubToken,
   addExtraAdmin,
@@ -35,6 +36,7 @@ import {
   mergeSofaFileIds,
   planForwardedChannelPost,
   parseSyncedChannelPost,
+  parseNewPostItem,
   findCodedItem,
   itemsForModel,
   resolveProductPhotoUrl,
@@ -91,7 +93,8 @@ export default async function (message) {
     await clearSession(from.id);
     const codedMatch = text.match(/^\/start\s+i_([a-zA-Z0-9_-]+)/);
     if (codedMatch) {
-      const item = findCodedItem(codedMatch[1]);
+      const customCoded = await getCustomCodedItems();
+      const item = findCodedItem(codedMatch[1], customCoded);
       if (item) {
         await confirmModel(
           chat.id,
@@ -99,13 +102,14 @@ export default async function (message) {
           {
             key: item.code,
             nameFa: item.nameFa,
-            telegramMessageId: item.telegramMessageId,
-            firstId: item.telegramMessageId,
-            refPhotoUrl: item.refPhotoUrl,
+            telegramMessageId: item.telegramMessageId || null,
+            firstId: item.telegramMessageId || null,
+            refPhotoUrl: item.refPhotoUrl || null,
+            fileId: item.fileId || null,
             prices: item.priceM ? { set: item.priceM } : {},
             caption: '',
           },
-          [],
+          item.fileId ? [item.fileId] : [],
           null,
           true,
         );
@@ -389,6 +393,52 @@ export default async function (message) {
       reply_markup: {
         inline_keyboard: [
           [{ text: '🧪 تست و ذخیره', callback_data: 'admin:test_save' }],
+          [{ text: '❌ لغو', callback_data: 'admin:cancel' }],
+        ],
+      },
+    });
+    return;
+  }
+  if (isAdmin && user.state === 'admin_new_post_name') {
+    if (!text) {
+      await api.sendMessage({ chat_id: chat.id, text: 'لطفاً نام مدل را به صورت متن بفرست.' });
+      return;
+    }
+    const session = await getSession(from.id);
+    await setSession(from.id, { ...session, new_post_draft: { nameFa: text, items: [] } });
+    await setUserState(from.id, 'admin_new_post_item');
+    await api.sendMessage({
+      chat_id: chat.id,
+      text: 'عالیه! حالا عکس هر قلم رو همراه توضیح/نوعش (مثلاً: ست ۸ نفره 385 میلیون، یا ناهارخوری ۶ نفره 335 میلیون، یا جلومبلی 55 میلیون) یکی‌یکی بفرست. وقتی تموم شد دکمه‌ی زیر رو بزن 👇',
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '✅ پایان و کدگذاری', callback_data: 'admin:new_post_done' }],
+          [{ text: '❌ لغو', callback_data: 'admin:cancel' }],
+        ],
+      },
+    });
+    return;
+  }
+  if (isAdmin && user.state === 'admin_new_post_item') {
+    if (!message.photo || !message.photo.length) {
+      await api.sendMessage({
+        chat_id: chat.id,
+        text: 'لطفاً عکس قلم را بفرست (همراه کپشن اختیاری)، یا «✅ پایان و کدگذاری» را بزن.',
+      });
+      return;
+    }
+    const fileId = message.photo[message.photo.length - 1].file_id;
+    const item = parseNewPostItem({ fileId, caption: text });
+    const session = await getSession(from.id);
+    const draft = session?.new_post_draft || { nameFa: 'مدل جدید', items: [] };
+    draft.items = [...(draft.items || []), item];
+    await setSession(from.id, { ...session, new_post_draft: draft });
+    await api.sendMessage({
+      chat_id: chat.id,
+      text: `✅ قلم ${draft.items.length} (${item.category}) اضافه شد! عکس بعدی را بفرست یا پایان را بزن:`,
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '✅ پایان و کدگذاری', callback_data: 'admin:new_post_done' }],
           [{ text: '❌ لغو', callback_data: 'admin:cancel' }],
         ],
       },

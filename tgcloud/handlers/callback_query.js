@@ -21,6 +21,9 @@ import {
   getExchangeRate,
   getSalesConfig,
   getAllModels,
+  addCustomModel,
+  getCustomCodedItems,
+  addCustomCodedItems,
   getExtraAdmins,
   removeExtraAdmin,
   isAdminUser,
@@ -623,9 +626,69 @@ export default async function (query) {
     return;
   }
 
+  if (data === 'admin:new_post') {
+    const prev = await getSession(from.id);
+    await setSession(from.id, { ...prev, new_post_draft: null });
+    await setUserState(from.id, 'admin_new_post_name');
+    await edit(
+      '➕ ساخت پست جدید کانال\n\nنام مدل جدید را بفرست (مثلاً: مهراگین ۱۴۰۵):',
+      { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
+    );
+    return;
+  }
+
+  if (data === 'admin:new_post_done') {
+    const session = await getSession(from.id);
+    const draft = session?.new_post_draft;
+    if (!draft || !draft.nameFa || !Array.isArray(draft.items) || draft.items.length === 0) {
+      await answer('حداقل یک عکس بفرست!');
+      return;
+    }
+    const parentKey = `c-${Date.now().toString(36)}`;
+    const catCounts = {};
+    const codedItems = draft.items.map((it) => {
+      catCounts[it.category] = (catCounts[it.category] || 0) + 1;
+      const suffix = catCounts[it.category] > 1 ? String(catCounts[it.category]) : '';
+      return {
+        code: `${parentKey}-${it.category}${suffix}`,
+        parentKey,
+        nameFa: it.caption ? `${draft.nameFa} — ${it.caption.slice(0, 30)}` : draft.nameFa,
+        category: it.category,
+        priceM: it.priceM || null,
+        fileId: it.fileId,
+        buttonText: it.buttonText,
+      };
+    });
+    const firstSofa = codedItems.find((it) => it.category === 'sofa') || codedItems[0];
+    await addCustomModel({
+      key: parentKey,
+      nameFa: draft.nameFa,
+      messageIds: [],
+      prices: firstSofa.priceM ? { set: firstSofa.priceM } : {},
+      caption: draft.items.map((it) => it.caption).filter(Boolean).join(' — ').slice(0, 220),
+      fileId: firstSofa.fileId,
+      sofaFileIds: codedItems.map((it) => it.fileId).slice(0, 3),
+      firstId: Math.floor(Date.now() / 1000),
+    });
+    await addCustomCodedItems(codedItems);
+    await setSession(from.id, { ...session, new_post_draft: null });
+    await setUserState(from.id, 'idle');
+    await edit(
+      `✅ مدل «${draft.nameFa}» با ${codedItems.length} قلم کدگذاری و ثبت شد!`,
+      {
+        inline_keyboard: [
+          [{ text: '📣 ارسال به کانال الان', callback_data: `ch_pub_key:${parentKey}` }],
+          [{ text: '⬅️ بازگشت', callback_data: 'm:admin' }],
+        ],
+      },
+    );
+    return;
+  }
+
   if (data === 'admin:post_ch' || data.startsWith('ch_page:')) {
+    const customCoded = await getCustomCodedItems();
     const pubModels = (await getAllModels())
-      .map((m) => ({ ...m, _itemCount: itemsForModel(m.key).length }))
+      .map((m) => ({ ...m, _itemCount: itemsForModel(m.key, customCoded).length }))
       .filter((m) => m._itemCount > 0);
     const totalPages = Math.max(1, Math.ceil(pubModels.length / 10));
     const reqPage = data.startsWith('ch_page:') ? (Number(data.split(':')[1]) || 0) : 0;
@@ -637,15 +700,23 @@ export default async function (query) {
     return;
   }
 
-  if (data.startsWith('ch_pub:')) {
-    const idx = Number(data.split(':')[1]);
-    const pubModels = (await getAllModels()).filter((m) => itemsForModel(m.key).length > 0);
-    const model = pubModels[idx];
+  if (data.startsWith('ch_pub:') || data.startsWith('ch_pub_key:')) {
+    const customCoded = await getCustomCodedItems();
+    const allModels = await getAllModels();
+    let model = null;
+    if (data.startsWith('ch_pub_key:')) {
+      const key = data.split(':')[1];
+      model = allModels.find((m) => m.key === key);
+    } else {
+      const idx = Number(data.split(':')[1]);
+      const pubModels = allModels.filter((m) => itemsForModel(m.key, customCoded).length > 0);
+      model = pubModels[idx];
+    }
     if (!model) {
       await answer('مدل پیدا نشد.');
       return;
     }
-    const coded = itemsForModel(model.key);
+    const coded = itemsForModel(model.key, customCoded);
     const replyMarkup = coded.length > 0
       ? {
           inline_keyboard: coded.map((it) => [
@@ -661,7 +732,7 @@ export default async function (query) {
     const cardText = formatModelCard(model, rate).replace(/<[^>]+>/g, '');
     const targetChannel = '@aaaabbbccccccdd';
     const photos = [...new Set([
-      ...coded.map((it) => it.refPhotoUrl).filter(Boolean),
+      ...coded.map((it) => it.fileId || it.refPhotoUrl).filter(Boolean),
       resolveProductPhotoUrl(model),
     ])].slice(0, 10);
     try {

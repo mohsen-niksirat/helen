@@ -269,18 +269,42 @@ export const ALL_CODED_ITEMS = {
   ...CODED_ITEMS,
 };
 
-export function findCodedItem(code) {
-  return ALL_CODED_ITEMS[String(code || '').trim()] || null;
+export function findCodedItem(code, extraItems = []) {
+  const c = String(code || '').trim();
+  const custom = (extraItems || []).find((it) => it && it.code === c);
+  if (custom) return custom;
+  return ALL_CODED_ITEMS[c] || null;
 }
 
-export function itemsForModel(modelKey) {
+export function itemsForModel(modelKey, extraItems = []) {
   const k = String(modelKey || '').trim();
+  const custom = (extraItems || []).filter((it) => it && it.parentKey === k);
+  if (custom.length > 0) return custom;
   const explicit = Object.values(CODED_ITEMS).filter((it) => it.parentKey === k);
   if (explicit.length > 0) return explicit;
   return Object.values(ALL_CODED_ITEMS).filter((it) => it.parentKey === k);
 }
 
+export function parseNewPostItem({ fileId, caption = '' }) {
+  const raw = String(caption || '').trim();
+  let category = 'sofa';
+  if (/ناهارخوری|غذاخوری/u.test(raw)) category = 'dining';
+  else if (/جلومبلی|عسلی/u.test(raw)) category = 'table';
+  else if (/کنسول/u.test(raw)) category = 'console';
+  const latin = raw.replace(/[۰-۹]/g, (d) => FA_NUM[d]);
+  const priceMatch = latin.match(/(\d{2,4})\s*(?:میلیون|م(?:\s|$|تومان))/);
+  const priceM = priceMatch ? Number(priceMatch[1]) : null;
+  return {
+    fileId,
+    category,
+    caption: raw,
+    priceM,
+    buttonText: BTN_BY_CAT[category] || BTN_BY_CAT.sofa,
+  };
+}
+
 export function resolveProductPhotoUrl(modelOrItem) {
+  if (modelOrItem && modelOrItem.fileId) return modelOrItem.fileId;
   if (modelOrItem && modelOrItem.refPhotoUrl) return modelOrItem.refPhotoUrl;
   const mid = modelOrItem && (modelOrItem.telegramMessageId || modelOrItem.firstId);
   if (mid) return `https://mohsen-niksirat.github.io/helen-web/images/products/tg-${mid}-1.jpg`;
