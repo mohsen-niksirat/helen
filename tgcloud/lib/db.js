@@ -417,6 +417,40 @@ export async function setKeyPolicy(role, policy) {
   return next;
 }
 
+// ---------------------------------------------------------------- bot stats
+
+export async function getBotStats() {
+  const allUsers = await db.select({ id: users.id }).from(users).all();
+  const allJobs = await db.select({ status: renderJobs.status }).from(renderJobs).all();
+  const allLogs = await db.select({ id: requestLogs.id }).from(requestLogs).all();
+  const imgProviders = await listProvidersByRole('image');
+  const chatProviders = await listProvidersByRole('chat');
+  const activeImg = await getActiveProvider();
+  const activeChat = await getActiveChatProvider();
+
+  let doneCount = 0;
+  let activeCount = 0;
+  let failedCount = 0;
+  for (const j of allJobs) {
+    if (j.status === 'done' || j.status === 'dispatched') doneCount++;
+    else if (j.status === 'pending' || j.status === 'processing') activeCount++;
+    else if (j.status === 'failed') failedCount++;
+  }
+
+  return {
+    usersCount: allUsers.length,
+    jobsTotal: allJobs.length,
+    jobsDone: doneCount,
+    jobsActive: activeCount,
+    jobsFailed: failedCount,
+    logsCount: allLogs.length,
+    imgProvidersCount: imgProviders.length,
+    chatProvidersCount: chatProviders.length,
+    activeImg,
+    activeChat,
+  };
+}
+
 // ---------------------------------------------------------------- models seed
 
 let isDbSeeded = false;

@@ -29,6 +29,7 @@ import {
   isAdminUser,
   getKeyPolicy,
   setKeyPolicy,
+  getBotStats,
   getUserActiveJob,
   getJobById,
   listRecentLogs,
@@ -784,6 +785,27 @@ export default async function (query) {
     await edit(
       '📢 همگام‌سازی پست کانال:\n\nپست جدید را از کانال @moble_helen به اینجا فوروارد کن تا به ربات (و در صورت تنظیم گیت‌هاب، به وب‌سایت) اضافه شود.',
       { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
+    );
+    return;
+  }
+
+  if (data === 'admin:stats') {
+    const s = await getBotStats();
+    const imgInfo = s.activeImg ? `${s.activeImg.name} (${maskKey(s.activeImg.apiKey)})` : '—';
+    const chatInfo = s.activeChat ? `${s.activeChat.name} (${maskKey(s.activeChat.apiKey)})` : '—';
+    await edit(
+      `📊 آمار ربات مبل هلن:\n\n` +
+        `👤 کاربران: ${s.usersCount}\n` +
+        `🎨 کل رندرها: ${s.jobsTotal} (✅ ${s.jobsDone} | ⏳ ${s.jobsActive} | ❌ ${s.jobsFailed})\n` +
+        `🧾 لاگ درخواست‌ها: ${s.logsCount}\n\n` +
+        `🔑 کلیدهای عکس: ${s.imgProvidersCount} (فعال: ${imgInfo})\n` +
+        `💬 کلیدهای چت: ${s.chatProvidersCount} (فعال: ${chatInfo})`,
+      {
+        inline_keyboard: [
+          [{ text: '🔄 بروزرسانی', callback_data: 'admin:stats' }],
+          [{ text: '⬅️ بازگشت', callback_data: 'm:admin' }],
+        ],
+      },
     );
     return;
   }

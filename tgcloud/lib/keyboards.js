@@ -124,6 +124,7 @@ export function adminKeyboard(activeProvider) {
       [{ text: '➕ ساخت پست جدید کانال', callback_data: 'admin:new_post' }],
       [{ text: '📣 ارسال پست به کانال', callback_data: 'admin:post_ch' }],
       [{ text: '👥 مدیریت ادمین‌ها', callback_data: 'admin:admins' }],
+      [{ text: '📊 آمار ربات', callback_data: 'admin:stats' }],
       [{ text: '💵 تنظیم نرخ دلار', callback_data: 'admin:rate' }],
       [{ text: '🧾 درخواست‌های اخیر', callback_data: 'admin:log' }],
       [{ text: '🏠 منوی اصلی', callback_data: 'm:menu' }],
