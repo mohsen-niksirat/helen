@@ -125,6 +125,8 @@ export function adminKeyboard(activeProvider) {
       [{ text: '📣 ارسال پست به کانال', callback_data: 'admin:post_ch' }],
       [{ text: '👥 مدیریت ادمین‌ها', callback_data: 'admin:admins' }],
       [{ text: '📊 آمار ربات', callback_data: 'admin:stats' }],
+      [{ text: '⏱ سقف مصرف روزانه', callback_data: 'admin:limits' }],
+      [{ text: '📢 پیام همگانی', callback_data: 'admin:broadcast' }],
       [{ text: '💵 تنظیم نرخ دلار', callback_data: 'admin:rate' }],
       [{ text: '🧾 درخواست‌های اخیر', callback_data: 'admin:log' }],
       [{ text: '🏠 منوی اصلی', callback_data: 'm:menu' }],
@@ -138,6 +140,14 @@ export function backToMenuKeyboard() {
 
 export function backToAdminKeyboard() {
   return { inline_keyboard: [[{ text: '⬅️ بازگشت به پنل ادمین', callback_data: 'm:admin' }]] };
+}
+
+export function contactRequestKeyboard() {
+  return {
+    keyboard: [[{ text: '📱 ارسال شماره‌ی تماس من', request_contact: true }]],
+    resize_keyboard: true,
+    one_time_keyboard: true,
+  };
 }
 
 export function channelPublishListKeyboard(models, page = 0, pageSize = 10) {

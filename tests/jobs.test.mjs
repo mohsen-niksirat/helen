@@ -183,3 +183,9 @@ test('worker trigger: sanitizeErrorText and formatWorkerTriggerError hide secret
     'خطا\n\nجزئیات فنی [worker_trigger]: HTTP 500',
   );
 });
+
+test('queue & contact: q_pos and admin limits/broadcast callback_data <= 64 bytes', () => {
+  for (const cb of ['admin:limits', 'admin:set_daily_limit', 'admin:set_user_limit', 'admin:set_conc_limit', 'admin:broadcast', 'q_pos:999999']) {
+    assert.ok(Buffer.byteLength(cb, 'utf8') <= 64, `too long: ${cb}`);
+  }
+});

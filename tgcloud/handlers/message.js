@@ -23,6 +23,15 @@ import {
   setGithubToken,
   addExtraAdmin,
   isAdminUser,
+  getDailyRenderLimit,
+  setDailyRenderLimit,
+  getUserDailyLimitOverride,
+  setUserDailyLimitOverride,
+  getUserTodayRenderCount,
+  getUserPhone,
+  setUserPhone,
+  listAllUserIds,
+  setMaxConcurrentRenders,
   setWorkerConfig,
   getUserActiveJob,
   listProviders,
@@ -55,6 +64,7 @@ import {
   modelsListKeyboard,
   adminKeyboard,
   cancelOnlyKeyboard,
+  contactRequestKeyboard,
 } from '../lib/keyboards.js';
 
 const FA_DIGITS = { '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4', '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9' };
@@ -445,6 +455,82 @@ export default async function (message) {
     });
     return;
   }
+  if (isAdmin && user.state === 'admin_daily_limit') {
+    const raw = toLatinDigits(text).trim();
+    const n = parseInt(raw, 10);
+    if (!/^\d+$/.test(raw) || !Number.isFinite(n) || n < 0) {
+      await api.sendMessage({ chat_id: chat.id, text: 'عدد معتبر نیست؛ یک عدد صحیح (۰ برای نامحدود) بفرست.' });
+      return;
+    }
+    const saved = await setDailyRenderLimit(n);
+    await setUserState(from.id, 'idle');
+    await api.sendMessage({
+      chat_id: chat.id,
+      text: saved > 0 ? `✅ سقف رندر روزانه روی ${saved} تنظیم شد.` : '✅ سقف رندر روزانه نامحدود شد.',
+      reply_markup: adminKeyboard(await getActiveProvider()),
+    });
+    return;
+  }
+  if (isAdmin && user.state === 'admin_user_limit') {
+    const parts = toLatinDigits(text).trim().split(/\s+/);
+    const uid = Number(parts[0]);
+    const lim = parseInt(parts[1], 10);
+    if (parts.length < 2 || !Number.isSafeInteger(uid) || uid <= 0 || !Number.isFinite(lim) || lim < 0) {
+      await api.sendMessage({ chat_id: chat.id, text: 'فرمت اشتباه است؛ مثال: 123456789 10' });
+      return;
+    }
+    const saved = await setUserDailyLimitOverride(uid, lim);
+    await setUserState(from.id, 'idle');
+    await api.sendMessage({
+      chat_id: chat.id,
+      text: `✅ سقف روزانه کاربر ${uid} روی ${saved} تنظیم شد.`,
+      reply_markup: adminKeyboard(await getActiveProvider()),
+    });
+    return;
+  }
+  if (isAdmin && user.state === 'admin_conc_limit') {
+    const raw = toLatinDigits(text).trim();
+    const n = parseInt(raw, 10);
+    if (!/^\d+$/.test(raw) || !Number.isFinite(n) || n < 1) {
+      await api.sendMessage({ chat_id: chat.id, text: 'عدد معتبر نیست؛ حداقل ۱ بفرست.' });
+      return;
+    }
+    const saved = await setMaxConcurrentRenders(n);
+    await setUserState(from.id, 'idle');
+    await api.sendMessage({
+      chat_id: chat.id,
+      text: `✅ حداکثر رندر همزمان روی ${saved} تنظیم شد.`,
+      reply_markup: adminKeyboard(await getActiveProvider()),
+    });
+    return;
+  }
+  if (isAdmin && user.state === 'admin_broadcast') {
+    const userIds = await listAllUserIds();
+    let okCount = 0;
+    let failCount = 0;
+    const photoId = message.photo && message.photo.length
+      ? message.photo[message.photo.length - 1].file_id
+      : null;
+    for (const uid of userIds) {
+      try {
+        if (photoId) {
+          await api.sendPhoto({ chat_id: uid, photo: photoId, caption: text || undefined });
+        } else if (text) {
+          await api.sendMessage({ chat_id: uid, text });
+        }
+        okCount++;
+      } catch {
+        failCount++;
+      }
+    }
+    await setUserState(from.id, 'idle');
+    await api.sendMessage({
+      chat_id: chat.id,
+      text: `✅ به ${okCount} نفر ارسال شد (${failCount} ناموفق).`,
+      reply_markup: adminKeyboard(await getActiveProvider()),
+    });
+    return;
+  }
   if (isAdmin && user.state === 'admin_add_adm') {
     const raw = toLatinDigits(text).trim();
     const newId = Number(raw);
@@ -570,6 +656,48 @@ export default async function (message) {
     return;
   }
 
+  // ---- contact sharing
+  if (message.contact && message.contact.phone_number) {
+    const phone = String(message.contact.phone_number).trim();
+    await setUserPhone(from.id, phone);
+    await api.sendMessage({
+      chat_id: ADMIN_ID,
+      text: `📞 سرنخ جدید:\nنام: ${from.first_name || '—'}\nآیدی: ${from.username ? '@' + from.username : from.id}\nشماره: ${phone}`,
+    }).catch(() => {});
+    const session = await getSession(from.id);
+    if (session.pending_room_file_id && session.modelKey) {
+      const allModels = await getAllModels();
+      const model = allModels.find((m) => m.key === session.modelKey);
+      const provider = await getActiveProvider();
+      if (model && provider) {
+        await api.sendMessage({
+          chat_id: chat.id,
+          text: 'ممنون! شماره‌ات ثبت شد ✅ در حال شروع رندر…',
+          reply_markup: mainReplyKeyboard(isAdmin),
+        });
+        const job = await queueAndDispatchRender({
+          userTgId: from.id,
+          chatId: chat.id,
+          model,
+          sofaFileIds: session.sofaFileIds || [],
+          roomFileId: session.pending_room_file_id,
+          provider,
+          isAdmin,
+        });
+        await setUserState(from.id, 'idle');
+        await clearSession(from.id);
+        console.log(`Render job ${job && job.id} queued after contact for model ${model.key}`);
+        return;
+      }
+    }
+    await api.sendMessage({
+      chat_id: chat.id,
+      text: 'ممنون! شماره‌ات ثبت شد ✅ حالا می‌تونی عکس اتاقت رو بفرستی.',
+      reply_markup: mainReplyKeyboard(isAdmin),
+    });
+    return;
+  }
+
   // ---- forwarded channel post (photo or album item)
   const mediaGroupId = message.media_group_id ? String(message.media_group_id) : null;
   const fwdMid =
@@ -653,6 +781,31 @@ export default async function (message) {
       return;
     }
     const roomFileId = message.photo[message.photo.length - 1].file_id;
+    if (!isAdmin) {
+      const phone = await getUserPhone(from.id);
+      if (!phone) {
+        await setSession(from.id, { ...session, pending_room_file_id: roomFileId });
+        await api.sendMessage({
+          chat_id: chat.id,
+          text: 'برای دریافت پیش‌نمایش رایگان مبل در اتاق خودت، لطفاً شماره‌ی تماست رو با دکمه‌ی زیر به اشتراک بذار 👇',
+          reply_markup: contactRequestKeyboard(),
+        });
+        return;
+      }
+      const override = await getUserDailyLimitOverride(from.id);
+      const globalLimit = await getDailyRenderLimit();
+      const effectiveLimit = override !== null ? override : globalLimit;
+      if (effectiveLimit > 0) {
+        const usedToday = await getUserTodayRenderCount(from.id);
+        if (usedToday >= effectiveLimit) {
+          await api.sendMessage({
+            chat_id: chat.id,
+            text: `سقف مصرف روزانه‌ی شما (${effectiveLimit} رندر) به پایان رسیده است 🙏 فردا دوباره امتحان کن یا با مشاورمون @moble_helen_admin2 هماهنگ کن.`,
+          });
+          return;
+        }
+      }
+    }
     const job = await queueAndDispatchRender({
       userTgId: from.id,
       chatId: chat.id,

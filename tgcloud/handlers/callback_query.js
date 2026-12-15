@@ -30,6 +30,10 @@ import {
   getKeyPolicy,
   setKeyPolicy,
   getBotStats,
+  getDailyRenderLimit,
+  getMaxConcurrentRenders,
+  countActiveDispatchedJobs,
+  getQueuePosition,
   getUserActiveJob,
   getJobById,
   listRecentLogs,
@@ -49,7 +53,7 @@ import {
   providerSummary,
 } from '../lib/providers.js';
 import { manusKeyPool, usableKeys, formatTehranClock } from '../lib/rotation.js';
-import { queueAndDispatchRender } from '../lib/renderDispatch.js';
+import { queueAndDispatchRender, dispatchExistingJobToWorker } from '../lib/renderDispatch.js';
 import { TEXTS } from '../lib/texts.js';
 import { formatWelcome, formatModelCard, formatContact } from '../lib/formatters.js';
 import {
@@ -71,7 +75,7 @@ export default async function (query) {
   const chatId = message.chat.id;
   const messageId = message.message_id;
 
-  const toastPrefixes = ['admin_use:', 'admin_use_img:', 'admin_use_chat:', 'admin_up:', 'admin_del_role:', 'admin_tog:', 'admin_del:', 'admin_del_adm:', 'ch_pub:'];
+  const toastPrefixes = ['admin_use:', 'admin_use_img:', 'admin_use_chat:', 'admin_up:', 'admin_del_role:', 'admin_tog:', 'admin_del:', 'admin_del_adm:', 'ch_pub:', 'q_pos:'];
   const answer = async (text = '') => {
     try {
       await api.answerCallbackQuery(
@@ -216,6 +220,52 @@ export default async function (query) {
       manusTaskId: manusTaskId || null,
       manusProviderId: manusProviderId || null,
     });
+    return;
+  }
+
+  if (data.startsWith('q_pos:')) {
+    const jobId = Number(data.split(':')[1]);
+    const job = await getJobById(jobId);
+    if (!job || job.userTgId !== from.id) {
+      await answer('سفارش پیدا نشد.');
+      return;
+    }
+    if (job.status !== 'pending') {
+      await answer('این رندر قبلاً پردازش شده است.');
+      return;
+    }
+    const activeCount = await countActiveDispatchedJobs();
+    const maxConc = await getMaxConcurrentRenders();
+    if (activeCount < maxConc) {
+      const provider = await getActiveProvider();
+      if (!provider) {
+        await answer('ارائه‌دهنده تنظیم نشده.');
+        return;
+      }
+      const allModels = await getAllModels();
+      const model = allModels.find((m) => m.key === job.modelKey) || {
+        key: job.modelKey,
+        nameFa: job.modelName || job.modelKey,
+      };
+      await answer('نوبت شما رسید! در حال شروع رندر… 🎨');
+      await edit(TEXTS.renderQueuedFast, { inline_keyboard: [] });
+      await dispatchExistingJobToWorker({
+        jobId: job.id,
+        chatId,
+        model,
+        sofaFileIds: job.sofaFileIds || [],
+        roomFileId: job.roomFileId,
+        provider,
+        statusMsgId: messageId,
+        isAdmin,
+      });
+    } else {
+      const pos = await getQueuePosition(job.id);
+      await answer(`هنوز نفر ${pos} در صف هستید.`);
+      await edit(`⏳ صف رندر شلوغه! شما نفر ${pos} در صف هستید.`, {
+        inline_keyboard: [[{ text: '🔄 بروزرسانی صف', callback_data: `q_pos:${job.id}` }]],
+      });
+    }
     return;
   }
 
@@ -806,6 +856,61 @@ export default async function (query) {
           [{ text: '⬅️ بازگشت', callback_data: 'm:admin' }],
         ],
       },
+    );
+    return;
+  }
+
+  if (data === 'admin:limits') {
+    const daily = await getDailyRenderLimit();
+    const conc = await getMaxConcurrentRenders();
+    await edit(
+      `⏱ سقف مصرف روزانه و صف:\n\n` +
+        `• سقف روزانه هر کاربر: ${daily > 0 ? `${daily} رندر` : 'نامحدود (۰)'}\n` +
+        `• حداکثر رندر همزمان: ${conc}`,
+      {
+        inline_keyboard: [
+          [{ text: '🔢 تغییر سقف روزانه عمومی', callback_data: 'admin:set_daily_limit' }],
+          [{ text: '👤 تغییر سقف کاربر خاص', callback_data: 'admin:set_user_limit' }],
+          [{ text: '⚡ تغییر سقف همزمانی صف', callback_data: 'admin:set_conc_limit' }],
+          [{ text: '⬅️ بازگشت', callback_data: 'm:admin' }],
+        ],
+      },
+    );
+    return;
+  }
+
+  if (data === 'admin:set_daily_limit') {
+    await setUserState(from.id, 'admin_daily_limit');
+    await edit(
+      'سقف رندر روزانه برای هر کاربر را بفرست (مثلاً 3، یا 0 برای نامحدود):',
+      { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
+    );
+    return;
+  }
+
+  if (data === 'admin:set_user_limit') {
+    await setUserState(from.id, 'admin_user_limit');
+    await edit(
+      'آیدی عددی کاربر و سقف روزانه‌اش را با فاصله بفرست (مثلاً: 123456789 10):',
+      { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
+    );
+    return;
+  }
+
+  if (data === 'admin:set_conc_limit') {
+    await setUserState(from.id, 'admin_conc_limit');
+    await edit(
+      'حداکثر تعداد رندر همزمان را بفرست (حداقل 1، مثلاً 3):',
+      { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
+    );
+    return;
+  }
+
+  if (data === 'admin:broadcast') {
+    await setUserState(from.id, 'admin_broadcast');
+    await edit(
+      '📢 پیام همگانی:\n\nمتن (یا عکس همراه کپشن) که می‌خواهی برای همه کاربران ربات ارسال شود را بفرست:',
+      { inline_keyboard: [[{ text: '❌ لغو', callback_data: 'admin:cancel' }]] },
     );
     return;
   }

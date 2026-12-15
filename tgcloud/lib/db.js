@@ -451,6 +451,97 @@ export async function getBotStats() {
   };
 }
 
+// ---------------------------------------------------------------- quota, phone, broadcast, queue
+
+export async function getDailyRenderLimit() {
+  const raw = await getSetting('daily_render_limit');
+  if (raw == null) return 3;
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) && n >= 0 ? n : 3;
+}
+
+export async function setDailyRenderLimit(n) {
+  const v = Math.max(0, parseInt(n, 10) || 0);
+  await setSetting('daily_render_limit', String(v));
+  return v;
+}
+
+export async function getUserDailyLimitOverride(tgId) {
+  const map = await getJsonSetting('user_daily_limits', {});
+  const val = map && map[String(tgId)];
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? val : null;
+}
+
+export async function setUserDailyLimitOverride(tgId, n) {
+  const map = (await getJsonSetting('user_daily_limits', {})) || {};
+  const v = Math.max(0, parseInt(n, 10) || 0);
+  map[String(tgId)] = v;
+  await setJsonSetting('user_daily_limits', map);
+  return v;
+}
+
+export async function getUserTodayRenderCount(tgId) {
+  const d = new Date();
+  d.setUTCHours(0, 0, 0, 0);
+  const startOfDaySec = Math.floor(d.getTime() / 1000);
+  const rows = await db
+    .select({ id: renderJobs.id, status: renderJobs.status, createdAt: renderJobs.createdAt })
+    .from(renderJobs)
+    .where(and(eq(renderJobs.userTgId, tgId), sql`created_at >= ${startOfDaySec}`))
+    .all();
+  return rows.filter((r) => r.status !== 'failed').length;
+}
+
+export async function getUserPhone(tgId) {
+  const map = await getJsonSetting('user_phones', {});
+  return (map && map[String(tgId)]) || null;
+}
+
+export async function setUserPhone(tgId, phone) {
+  const map = (await getJsonSetting('user_phones', {})) || {};
+  map[String(tgId)] = String(phone || '').trim();
+  await setJsonSetting('user_phones', map);
+}
+
+export async function listAllUserIds() {
+  const rows = await db.select({ tgId: users.tgId }).from(users).all();
+  return rows.map((r) => r.tgId).filter(Boolean);
+}
+
+export async function getMaxConcurrentRenders() {
+  const raw = await getSetting('max_concurrent_renders');
+  if (raw == null) return 3;
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) && n >= 1 ? n : 3;
+}
+
+export async function setMaxConcurrentRenders(n) {
+  const v = Math.max(1, parseInt(n, 10) || 3);
+  await setSetting('max_concurrent_renders', String(v));
+  return v;
+}
+
+export async function countActiveDispatchedJobs() {
+  const cutoff = nowSec() - 120;
+  const rows = await db
+    .select({ id: renderJobs.id })
+    .from(renderJobs)
+    .where(sql`status IN ('dispatched','processing') AND updated_at >= ${cutoff}`)
+    .all();
+  return rows.length;
+}
+
+export async function getQueuePosition(jobId) {
+  const rows = await db
+    .select({ id: renderJobs.id })
+    .from(renderJobs)
+    .where(eq(renderJobs.status, 'pending'))
+    .all();
+  const sorted = rows.map((r) => r.id).sort((a, b) => a - b);
+  const idx = sorted.indexOf(jobId);
+  return idx >= 0 ? idx + 1 : sorted.length + 1;
+}
+
 // ---------------------------------------------------------------- models seed
 
 let isDbSeeded = false;
