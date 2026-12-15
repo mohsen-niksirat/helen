@@ -3,6 +3,7 @@
 // 10 albums, message IDs 1541-1615, 65 ids) and is mirrored into the
 // `models` table by seedDatabaseIfNeeded() in lib/db.js.
 import { SEED_MODELS, BY_MESSAGE_ID } from './seed_data.js';
+import { GENERATED_CODED_ITEMS } from './coded_items_data.js';
 
 const AR_TO_FA = { 'ي': 'ی', 'ك': 'ک', 'ة': 'ه', 'ؤ': 'و', 'إ': 'ا', 'أ': 'ا', 'آ': 'ا' };
 
@@ -263,13 +264,20 @@ export const CODED_ITEMS = {
   diba_dining: codedItem('diba_dining', 'tg-1503', 'ناهارخوری دیبا (۶ نفره)', 'dining', 145, 1503, 'tg-1503-2.jpg'),
 };
 
+export const ALL_CODED_ITEMS = {
+  ...GENERATED_CODED_ITEMS,
+  ...CODED_ITEMS,
+};
+
 export function findCodedItem(code) {
-  return CODED_ITEMS[String(code || '').trim()] || null;
+  return ALL_CODED_ITEMS[String(code || '').trim()] || null;
 }
 
 export function itemsForModel(modelKey) {
   const k = String(modelKey || '').trim();
-  return Object.values(CODED_ITEMS).filter((it) => it.parentKey === k);
+  const explicit = Object.values(CODED_ITEMS).filter((it) => it.parentKey === k);
+  if (explicit.length > 0) return explicit;
+  return Object.values(ALL_CODED_ITEMS).filter((it) => it.parentKey === k);
 }
 
 export function resolveProductPhotoUrl(modelOrItem) {
